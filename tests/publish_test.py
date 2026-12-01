@@ -391,7 +391,7 @@ class TestAddPrCommentsFailures(unittest.TestCase):
     on the page says why.
     """
 
-    def _run(self, side_effect):
+    def _run(self, side_effect, summary_path=None):
         mock_pull_request = MagicMock()
         mock_pull_request.get_comments.return_value = []
         mock_pull_request.create_comment.side_effect = side_effect
@@ -415,6 +415,8 @@ class TestAddPrCommentsFailures(unittest.TestCase):
                 },
             ),
             patch.dict(sys.modules, {"github": github_module}),
+            patch("action.inputs.JOB_SUMMARY_ENABLED", summary_path is not None),
+            patch("action.inputs.GITHUB_STEP_SUMMARY", summary_path),
             patch("builtins.print") as mock_print,
         ):
             rc = publish.add_pr_comments([fail_scope()])
@@ -450,6 +452,44 @@ class TestAddPrCommentsFailures(unittest.TestCase):
                 warning = next(w for w in printed if "::warning::" in w)
                 self.assertIn("pull-requests: write", warning)
                 self.assertIn("status 403", warning)
+
+    def test_forbidden_explains_the_missing_comment_in_the_summary(self):
+        # A 403 leaves the run green with no comment; the annotation is easy
+        # to miss, so the summary says what happened and how to grant it.
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, _ = self._run(
+            _StubGithubException(403, {"message": "Resource not accessible"}),
+            summary_path=summary_path,
+        )
+        self.assertEqual(rc, 0)
+        with open(summary_path, encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("PR Comment Not Posted", content)
+        self.assertIn("pull-requests: write", content)
+        self.assertNotIn("fork", content)
+
+    def test_summary_note_does_not_turn_the_footer_into_a_heading(self):
+        # The report ends on its footer line; "---" right under a text line
+        # is a setext underline, so the rule needs a blank line above it.
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        with open(summary_path, "w", encoding="utf-8") as f:
+            f.write("<sub>Checked by Commit Check</sub>")
+        self._run(_StubGithubException(403, None), summary_path=summary_path)
+        with open(summary_path, encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("</sub>\n\n---\n\n### ", content)
+
+    def test_forbidden_without_a_summary_writes_no_note(self):
+        rc, _ = self._run(_StubGithubException(403, None))
+        self.assertEqual(rc, 0)
+
+    def test_other_api_errors_add_no_summary_note(self):
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, _ = self._run(
+            _StubGithubException(500, {"message": "boom"}), summary_path=summary_path
+        )
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(summary_path))
 
     def test_other_api_errors_are_annotated(self):
         rc, printed = self._run(_StubGithubException(500, {"message": "boom"}))
