@@ -391,9 +391,9 @@ class TestAddPrCommentsFailures(unittest.TestCase):
     on the page says why.
     """
 
-    def _run(self, side_effect, summary_path=None):
+    def _run(self, side_effect, summary_path=None, comments=()):
         mock_pull_request = MagicMock()
-        mock_pull_request.get_comments.return_value = []
+        mock_pull_request.get_comments.return_value = list(comments)
         mock_pull_request.create_comment.side_effect = side_effect
         mock_repo = MagicMock()
         mock_repo.get_issue.return_value = mock_pull_request
@@ -482,6 +482,45 @@ class TestAddPrCommentsFailures(unittest.TestCase):
     def test_forbidden_without_a_summary_writes_no_note(self):
         rc, _ = self._run(_StubGithubException(403, None))
         self.assertEqual(rc, 0)
+
+    def test_rate_limit_refusal_adds_no_permissions_note(self):
+        # A rate limit also answers 403; granting permissions cannot fix it.
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, printed = self._run(
+            _StubGithubException(403, {"message": "API rate limit exceeded"}),
+            summary_path=summary_path,
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("::warning::" in w for w in printed), printed)
+        self.assertFalse(os.path.exists(summary_path))
+
+    def test_refused_cleanup_after_an_update_adds_no_note(self):
+        # The report was edited in place; only deleting an old copy failed.
+        def own(body):
+            comment = MagicMock()
+            comment.body = f"{render.COMMENT_MARKER}\n{body}"
+            comment.user.type = "Bot"
+            return comment
+
+        old, target = own("old"), own("stale report")
+        old.delete.side_effect = _StubGithubException(403, None)
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, _ = self._run(None, summary_path=summary_path, comments=[old, target])
+        self.assertEqual(rc, 0)
+        target.edit.assert_called_once()
+        self.assertFalse(os.path.exists(summary_path))
+
+    def test_a_failed_summary_write_stays_best_effort(self):
+        # The note is written from an exception handler; an OSError there
+        # must not escape and fail the step.
+        missing_dir = os.path.join(tempfile.mkdtemp(), "gone", "summary.txt")
+        rc, printed = self._run(
+            _StubGithubException(403, None), summary_path=missing_dir
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(
+            any("Unable to write to the job summary" in w for w in printed), printed
+        )
 
     def test_other_api_errors_add_no_summary_note(self):
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")

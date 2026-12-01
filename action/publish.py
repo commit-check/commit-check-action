@@ -196,6 +196,9 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
         print(f"::warning::Unable to post PR comment: {e}", file=sys.stderr)
         return 0
 
+    # Set once the report is on the pull request, so a refusal while deleting
+    # an old copy does not get the summary to say the comment never came.
+    posted = False
     try:
         token = os.getenv("GITHUB_TOKEN")
         repo_name = os.getenv("GITHUB_REPOSITORY")
@@ -221,6 +224,7 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
                 return model.exit_code_for(results)
             print(f"Updating the last comment on PR #{pr_number}.")
             target.edit(pr_comment_body)
+            posted = True
             for comment in stale:
                 print(f"Deleting an old comment on PR #{pr_number}.")
                 comment.delete()
@@ -244,19 +248,23 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
             )
             # The annotation alone is easy to miss on a green run: the
             # summary is where a reader looks for the comment that never came.
-            _add_summary_note(
-                "PR Comment Not Posted",
-                "GitHub refused the comment (403 Forbidden): this job's "
-                "`GITHUB_TOKEN` cannot write to pull requests. Grant it in "
-                "the workflow:\n\n"
-                "```yaml\n"
-                "permissions:\n"
-                "  contents: read\n"
-                "  pull-requests: write\n"
-                "```\n\n"
-                "The report above and the annotations on the run page are "
-                "unaffected.\n",
-            )
+            # A rate limit also answers 403, and more permissions do not fix
+            # it, so that case keeps just the warning.
+            rate_limited = "rate limit" in (detail or "").lower()
+            if not posted and not rate_limited:
+                _add_summary_note(
+                    "PR Comment Not Posted",
+                    "GitHub refused the comment (403 Forbidden): this job's "
+                    "`GITHUB_TOKEN` cannot write to pull requests. Grant it in "
+                    "the workflow:\n\n"
+                    "```yaml\n"
+                    "permissions:\n"
+                    "  contents: read\n"
+                    "  pull-requests: write\n"
+                    "```\n\n"
+                    "The report above and the annotations on the run page are "
+                    "unaffected.\n",
+                )
             return 0
         # Annotated, not just printed: posting the comment is best-effort and
         # never fails the step, so without an annotation the run is green, the
@@ -277,8 +285,13 @@ def _add_summary_note(title: str, body: str) -> None:
     """
     if not (inputs.JOB_SUMMARY_ENABLED and inputs.GITHUB_STEP_SUMMARY):
         return
-    with open(inputs.GITHUB_STEP_SUMMARY, "a", encoding="utf-8") as f:
-        f.write(f"\n\n---\n\n### \u2139\ufe0f {title}\n\n{body}")
+    # Called from exception handlers: a failed write must stay best-effort
+    # rather than escape them and fail the step.
+    try:
+        with open(inputs.GITHUB_STEP_SUMMARY, "a", encoding="utf-8") as f:
+            f.write(f"\n\n---\n\n### \u2139\ufe0f {title}\n\n{body}")
+    except OSError as e:
+        print(f"::warning::Unable to write to the job summary: {e}", file=sys.stderr)
 
 
 def ai_tools_found(results: list[model.ScopeResult]) -> list[str]:
