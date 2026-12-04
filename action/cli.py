@@ -334,8 +334,10 @@ def run_description_check() -> list[model.ScopeResult]:
     if pr_body:
         # Read for ai-label as well: the AI tools are found whatever the policy.
         PR_BODY_AI_TOOLS[:] = scope.ai_tools
-    ran = any(c.get("rule_id") in DESCRIPTION_RULE_IDS for c in scope.checks)
-    return [scope] if ran or scope.raw_text else []
+    # The CLI runs the AI declaration (CC501) whatever the policy; like the
+    # AI rules, it waits for pr-body-ai-attribution.
+    scope.checks = [c for c in scope.checks if c.get("rule_id") in DESCRIPTION_RULE_IDS]
+    return [scope] if scope.checks or scope.raw_text else []
 
 
 def run_pr_message_checks(pr_commits: list[model.Commit]) -> list[model.ScopeResult]:

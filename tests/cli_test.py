@@ -905,6 +905,14 @@ class TestRunCommitCheckPrBody(unittest.TestCase):
         self.assertEqual([r.label for r in results], ["PR description"])
         self.assertEqual(results[0].status, "fail")
 
+    def test_the_declaration_waits_for_the_input(self):
+        """The CLI runs CC501 under "ignore" too: it is left out, like the AI rules."""
+        declared = {"rule_id": "CC501", "check": "ai_declaration", "status": "fail"}
+        issue = {"rule_id": "CC502", "check": "issue_reference", "status": "pass"}
+        results, _ = self._run(False, "false", checks=[declared, issue])
+        self.assertEqual([c["rule_id"] for c in results[0].checks], ["CC502"])
+        self.assertEqual(results[0].status, "pass")
+
     def test_the_length_rule_reports_a_scope_on_its_own(self):
         short = {
             "rule_id": "CC503",
