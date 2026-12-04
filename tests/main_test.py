@@ -94,12 +94,9 @@ class TestReconfigureIo(unittest.TestCase):
             patch.object(sys, "stderr", fake_err),
         ):
             main._reconfigure_io()
-        self.assertEqual(
-            fake_out.reconfigured, {"encoding": "utf-8", "errors": "replace"}
-        )
-        self.assertEqual(
-            fake_err.reconfigured, {"encoding": "utf-8", "errors": "replace"}
-        )
+        expected = {"encoding": "utf-8", "errors": "replace", "line_buffering": True}
+        self.assertEqual(fake_out.reconfigured, expected)
+        self.assertEqual(fake_err.reconfigured, expected)
 
     def test_streams_without_reconfigure_are_ignored(self):
         class NoopStream:

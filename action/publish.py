@@ -173,19 +173,16 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
             "See https://github.com/commit-check/commit-check-action/blob/main/docs/fork-pr-comments.md"
         )
         print(f"::warning::{msg}")
-        if inputs.JOB_SUMMARY_ENABLED and inputs.GITHUB_STEP_SUMMARY:
-            with open(inputs.GITHUB_STEP_SUMMARY, "a", encoding="utf-8") as f:
-                f.write(
-                    "\n---\n"
-                    "### \u2139\ufe0f PR Comment Skipped\n\n"
-                    "Pull requests from forked repositories cannot write comments "
-                    "using the `pull_request` event because `GITHUB_TOKEN` has "
-                    "read-only permissions. The report above and the annotations "
-                    "on the run page are unaffected.\n\n"
-                    "> **\U0001f4a1 Tip:** see "
-                    "[Fork pull requests]"
-                    "(https://github.com/commit-check/commit-check-action/blob/main/docs/fork-pr-comments.md).\n"
-                )
+        _add_summary_note(
+            "PR Comment Skipped",
+            "Pull requests from forked repositories cannot write comments "
+            "using the `pull_request` event because `GITHUB_TOKEN` has "
+            "read-only permissions. The report above and the annotations "
+            "on the run page are unaffected.\n\n"
+            "> **\U0001f4a1 Tip:** see "
+            "[Fork pull requests]"
+            "(https://github.com/commit-check/commit-check-action/blob/main/docs/fork-pr-comments.md).\n",
+        )
         return 0
 
     try:
@@ -199,6 +196,9 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
         print(f"::warning::Unable to post PR comment: {e}", file=sys.stderr)
         return 0
 
+    # Set once the report is on the pull request, so a refusal while deleting
+    # an old copy does not get the summary to say the comment never came.
+    posted = False
     try:
         token = os.getenv("GITHUB_TOKEN")
         repo_name = os.getenv("GITHUB_REPOSITORY")
@@ -224,6 +224,7 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
                 return model.exit_code_for(results)
             print(f"Updating the last comment on PR #{pr_number}.")
             target.edit(pr_comment_body)
+            posted = True
             for comment in stale:
                 print(f"Deleting an old comment on PR #{pr_number}.")
                 comment.delete()
@@ -245,6 +246,27 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
                 f"Error: {detail or e}",
                 file=sys.stderr,
             )
+            # The annotation alone is easy to miss on a green run: the
+            # summary is where a reader looks for the comment that never came.
+            # A rate limit also answers 403, and more permissions do not fix
+            # it, so that case keeps just the warning. PyGithub raises its own
+            # subclass for both kinds, including secondary limits whose message
+            # never says "rate limit"; the text is the fallback.
+            rate_limited = _is_rate_limit(e, detail)
+            if not posted and not rate_limited:
+                _add_summary_note(
+                    "PR Comment Not Posted",
+                    "GitHub refused the comment (403 Forbidden): this job's "
+                    "`GITHUB_TOKEN` cannot write to pull requests. Grant it in "
+                    "the workflow:\n\n"
+                    "```yaml\n"
+                    "permissions:\n"
+                    "  contents: read\n"
+                    "  pull-requests: write\n"
+                    "```\n\n"
+                    "The report above and the annotations on the run page are "
+                    "unaffected.\n",
+                )
             return 0
         # Annotated, not just printed: posting the comment is best-effort and
         # never fails the step, so without an annotation the run is green, the
@@ -254,6 +276,37 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
     except Exception as e:  # noqa: BLE001 - the comment is best-effort
         print(f"::warning::Unable to post PR comment: {e}", file=sys.stderr)
         return 0
+
+
+def _is_rate_limit(error: Exception, detail: str | None) -> bool:
+    """Whether a 403 from the API is a rate limit rather than a refusal."""
+    try:
+        import github  # type: ignore
+
+        rate_limit_error = getattr(github, "RateLimitExceededException", None)
+    except ImportError:
+        rate_limit_error = None
+    if isinstance(rate_limit_error, type) and isinstance(error, rate_limit_error):
+        return True
+    return "rate limit" in (detail or "").lower()
+
+
+def _add_summary_note(title: str, body: str) -> None:
+    """Append a note about the PR comment to the job summary, if one is written.
+
+    The report ends on its footer line with no newline. A ``---`` straight
+    under a text line is a setext underline, which turned that footer into a
+    heading, so the rule gets a blank line on each side.
+    """
+    if not (inputs.JOB_SUMMARY_ENABLED and inputs.GITHUB_STEP_SUMMARY):
+        return
+    # Called from exception handlers: a failed write must stay best-effort
+    # rather than escape them and fail the step.
+    try:
+        with open(inputs.GITHUB_STEP_SUMMARY, "a", encoding="utf-8") as f:
+            f.write(f"\n\n---\n\n### \u2139\ufe0f {title}\n\n{body}")
+    except OSError as e:
+        print(f"::warning::Unable to write to the job summary: {e}", file=sys.stderr)
 
 
 def ai_tools_found(results: list[model.ScopeResult]) -> list[str]:
