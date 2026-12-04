@@ -46,7 +46,7 @@ inputs:
     required: false
     default: false
   pr-body-ai-attribution:
-    description: check the pull request description against the AI attribution rules (ai_attribution in cchk.toml)
+    description: check the pull request description against the AI attribution rules (ai_attribution in cchk.toml); [pull_request] require_issue_reference and description_min_length in cchk.toml are checked without it
     required: false
     default: false
   ai-label:

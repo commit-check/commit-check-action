@@ -82,7 +82,7 @@ runners need a few tools — see [Good to know](#good-to-know).
 | `files` | `false` | Check the files each commit changes against the `[files]` rules of `cchk.toml` (size, prohibited paths, path length). Needs `fetch-depth: 0`: a commit the clone holds without its parent is skipped |
 | `pr-title` | `false` | Check the pull request title, the one that matters for squash merges, against the message rules a one-line title can meet: every `message` rule except a body (CC011), a sign-off (CC012) and an AI author (CC017). Pull request events only |
 | `message-ai-attribution` | `false` | Check every commit against the AI rules of `cchk.toml` (`ai_attribution`) only, author included, without the format rules. Takes the place of `message` |
-| `pr-body-ai-attribution` | `false` | Check the pull request description against the AI rules of `cchk.toml` (`ai_attribution`, and the AI declaration boxes of `[pull_request] ai_declaration_checkboxes`) only. Pull request events only |
+| `pr-body-ai-attribution` | `false` | Check the pull request description against the AI rules of `cchk.toml` (`ai_attribution`, and the AI declaration boxes of `[pull_request] ai_declaration_checkboxes`), and the issue and length rules below. Pull request events only |
 | `ai-label` | `false` | Label the pull request when an AI tool wrote any of it (a commit, the description, or an agent's app that opened it): `true` for `ai-assisted`, or the label's name. Labels are only added, never removed. Needs `pull-requests: write`; skipped on fork pull requests under `pull_request` |
 | `pr-comments` | `false` | Post the report as a pull request comment, edited in place on later runs. Needs `pull-requests: write`; skipped on fork pull requests |
 | `job-summary` | `true` | Write the report to the job summary |
@@ -91,7 +91,7 @@ runners need a few tools — see [Good to know](#good-to-know).
 
 > [!TIP]
 > `pull_request` does not fire when a title or description is edited. With
-> `pr-title` or `pr-body-ai-attribution`, add `types: [opened, synchronize, reopened, edited]`
+> `pr-title`, `pr-body-ai-attribution` or a description rule, add `types: [opened, synchronize, reopened, edited]`
 > to re-check an edited pull request.
 
 ## Configuration
@@ -232,6 +232,22 @@ ai_declaration_checkboxes = ["No AI tools were used", "AI tools were used"]
 > ```diff
 > @@ PR description @@
 > # Tick the box that applies: "No AI tools were used" or "AI tools were used"
+> ```
+
+The description can also be asked to name an issue (CC502) and to say enough
+in the author's own words (CC503). These need no input: set them in
+`cchk.toml` and every pull request run checks them.
+
+```toml
+[pull_request]
+require_issue_reference = true
+description_min_length = 50
+```
+
+> ```diff
+> @@ PR description @@
+> # Name the issue this change is for, e.g. "Fixes #123"
+> # Say what the change does and why
 > ```
 
 With `ai-label: true`, a pull request an AI tool wrote also gets the

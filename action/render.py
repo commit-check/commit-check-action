@@ -315,6 +315,27 @@ def _first_value(scope: model.ScopeResult) -> str:
     return ""
 
 
+def _description_findings(scope: model.ScopeResult) -> str:
+    """What a passing description was found to hold, rule by rule.
+
+    The AI attribution when an AI rule ran, the issue it references (CC502),
+    and ``filled in`` for its length (CC503): ``references #412, filled in``.
+    """
+    ran = {str(check.get("rule_id") or "") for check in scope.checks}
+    parts = []
+    if ran & (cli.AI_RULE_IDS | cli.DECLARATION_RULE_IDS) or not (
+        ran & cli.DESCRIPTION_RULE_IDS
+    ):
+        tools = ", ".join(scope.ai_tools)
+        parts.append(f"AI attribution: {tools}" if tools else "no AI attribution")
+    for check in scope.checks:
+        if check.get("rule_id") == "CC502" and _found(check):
+            parts.append(f"references {_found(check)}")
+    if "CC503" in ran:
+        parts.append("filled in")
+    return ", ".join(parts)
+
+
 def _scope_value(scope: model.ScopeResult, max_len: int = 80) -> str:
     """``_first_value`` capped for a row of the listing.
 
@@ -325,10 +346,9 @@ def _scope_value(scope: model.ScopeResult, max_len: int = 80) -> str:
     """
     if scope.label == "PR description" and scope.status == "pass":
         # Its first line does not identify it; what was found does.
-        if scope.ai_tools:
-            return f"AI attribution: {', '.join(scope.ai_tools)}"
-        return "no AI attribution"
-    value = _first_value(scope)
+        value = _description_findings(scope)
+    else:
+        value = _first_value(scope)
     if len(value) <= max_len:
         return value
     cut = value[: max_len - 1]

@@ -1691,6 +1691,20 @@ class TestListingRows(unittest.TestCase):
         scope.ai_tools = ["Claude Code"]
         self.assertEqual(render._scope_value(scope), "AI attribution: Claude Code")
 
+    def test_a_passing_description_names_the_issue_and_its_length(self):
+        issue = make_check("issue_reference", rule_id="CC502", value="#412")
+        length = make_check("description_min_length", rule_id="CC503", value="Drop it")
+        ai = make_check("ai_attribution", rule_id="CC013")
+        cases = [
+            ([issue, length], "references #412, filled in"),
+            ([length], "filled in"),
+            ([ai, issue], "no AI attribution, references #412"),
+        ]
+        for checks, expected in cases:
+            with self.subTest(expected=expected):
+                scope = model.ScopeResult(label="PR description", checks=checks)
+                self.assertEqual(render._scope_value(scope), expected)
+
     def test_each_author_scope_carries_the_author_it_checked(self):
         with (
             patch(

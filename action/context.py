@@ -185,6 +185,11 @@ def get_pr_body() -> str | None:
     return body if isinstance(body, str) and body.strip() else None
 
 
+def get_pr_author_login() -> str:
+    """The login of the pull request's author, e.g. ``dependabot[bot]``."""
+    return str((get_pr_event().get("user") or {}).get("login") or "")
+
+
 def get_pr_opener_tool() -> str | None:
     """The AI tool that opened the pull request from its own app, if any."""
     login = (get_pr_event().get("user") or {}).get("login") or ""
