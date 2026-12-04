@@ -249,8 +249,10 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
             # The annotation alone is easy to miss on a green run: the
             # summary is where a reader looks for the comment that never came.
             # A rate limit also answers 403, and more permissions do not fix
-            # it, so that case keeps just the warning.
-            rate_limited = "rate limit" in (detail or "").lower()
+            # it, so that case keeps just the warning. PyGithub raises its own
+            # subclass for both kinds, including secondary limits whose message
+            # never says "rate limit"; the text is the fallback.
+            rate_limited = _is_rate_limit(e, detail)
             if not posted and not rate_limited:
                 _add_summary_note(
                     "PR Comment Not Posted",
@@ -274,6 +276,19 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
     except Exception as e:  # noqa: BLE001 - the comment is best-effort
         print(f"::warning::Unable to post PR comment: {e}", file=sys.stderr)
         return 0
+
+
+def _is_rate_limit(error: Exception, detail: str | None) -> bool:
+    """Whether a 403 from the API is a rate limit rather than a refusal."""
+    try:
+        import github  # type: ignore
+
+        rate_limit_error = getattr(github, "RateLimitExceededException", None)
+    except ImportError:
+        rate_limit_error = None
+    if isinstance(rate_limit_error, type) and isinstance(error, rate_limit_error):
+        return True
+    return "rate limit" in (detail or "").lower()
 
 
 def _add_summary_note(title: str, body: str) -> None:
