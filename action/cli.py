@@ -91,7 +91,16 @@ def skipped_files_scope(reason: str, sha: str = "") -> model.ScopeResult:
 
 
 #: Why an AI-only scope ran no rule: under the default policy there is none to run.
-AI_POLICY_IGNORED = 'ai_attribution is "ignore": set it to "forbid" or "disclose"'
+AI_POLICY_IGNORED = (
+    'ai_attribution is "ignore": set it to "forbid", "disclose" or "require"'
+)
+
+#: The rules that read a pull request description for its AI declaration.
+DECLARATION_RULE_IDS = frozenset({"CC501"})
+
+#: The description rules that turn the description check on by themselves,
+#: as they do in commit-check-ci: an issue reference and a minimum length.
+DESCRIPTION_RULE_IDS = frozenset({"CC502", "CC503"})
 
 
 def skip_when_no_ai_rule_ran(scope: model.ScopeResult) -> model.ScopeResult:
@@ -100,11 +109,14 @@ def skip_when_no_ai_rule_ran(scope: model.ScopeResult) -> model.ScopeResult:
     Under the default ``ai_attribution = "ignore"`` the CLI builds none of
     the AI rules, so it returns an empty list of checks. Shown as a pass, that
     read as "checked, nothing found" to someone who turned the input on and
-    forgot the policy.
+    forgot the policy. A description checked for an issue or a length too
+    keeps those verdicts, and gains the skip beside them.
     """
-    if scope.checks or scope.raw_text:
+    ai_rules = AI_RULE_IDS | DECLARATION_RULE_IDS
+    if scope.raw_text or any(c.get("rule_id") in ai_rules for c in scope.checks):
         return scope
     scope.checks = [
+        *scope.checks,
         {
             "rule_id": "CC013",
             "check": "ai_attribution",
@@ -114,7 +126,7 @@ def skip_when_no_ai_rule_ran(scope: model.ScopeResult) -> model.ScopeResult:
             "suggest": "",
             "docs_url": "",
             "reason": AI_POLICY_IGNORED,
-        }
+        },
     ]
     return scope
 
@@ -288,6 +300,44 @@ def check_scope(
             text=input_text or "",
         )
     return model.ScopeResult(label=label, raw_text=raw, sha=sha)
+
+
+def run_description_check() -> list[model.ScopeResult]:
+    """Check the pull request description, when anything asks for it.
+
+    ``pr-body-ai-attribution: true`` holds it to every rule a description can
+    meet (``--pr-body``). Without it, ``[pull_request] require_issue_reference``
+    or ``description_min_length`` in ``cchk.toml`` are enough on their own, as
+    in commit-check-ci, with the AI attribution rules left off; the CLI is
+    asked, since it is what reads the config, and the scope is reported only
+    when one of them ran or the config could not be read.
+
+    An empty description is checked too: it names no issue, has no AI
+    declaration, and says nothing. The pull request's author goes with it as
+    git's author, so ``commit.ignore_authors`` skips a bot's description.
+    """
+    pr_body = context.get_pr_body() or ""
+    login = context.get_pr_author_login()
+    env = {"GIT_AUTHOR_NAME": login} if login else None
+    if inputs.PR_BODY_AI_ATTRIBUTION_ENABLED:
+        scope = check_scope(
+            "PR description", ["--pr-body"], input_text=pr_body, env=env
+        )
+        name_the_line_changes(scope, pr_body)
+        return [skip_when_no_ai_rule_ran(scope)]
+    scope = check_scope(
+        "PR description",
+        ["--pr-body", "--ai-attribution", "ignore"],
+        input_text=pr_body,
+        env=env,
+    )
+    if pr_body:
+        # Read for ai-label as well: the AI tools are found whatever the policy.
+        PR_BODY_AI_TOOLS[:] = scope.ai_tools
+    # The CLI runs the AI declaration (CC501) whatever the policy; like the
+    # AI rules, it waits for pr-body-ai-attribution.
+    scope.checks = [c for c in scope.checks if c.get("rule_id") in DESCRIPTION_RULE_IDS]
+    return [scope] if scope.checks or scope.raw_text else []
 
 
 def run_pr_message_checks(pr_commits: list[model.Commit]) -> list[model.ScopeResult]:
@@ -500,9 +550,9 @@ def run_commit_check() -> tuple[int, list[model.ScopeResult]]:
 
     Checks are evaluated in order:
       1. PR title (when ``pr-title: true`` and in a PR event)
-      2. PR description, AI rules only (when ``pr-body-ai-attribution: true`` and in a PR
-         event; with only ``ai-label`` set it is read for the label, and no
-         scope is reported)
+      2. PR description (in a PR event, when ``pr-body-ai-attribution: true``
+         or ``cchk.toml`` turns on CC502 or CC503; otherwise it is only read
+         for ``ai-label``, and no scope is reported)
       3. Individual PR commit messages (when ``message: true`` and in a PR event;
          AI rules only with ``message-ai-attribution: true``)
       4. The files each PR commit changes (when ``files: true``; outside a PR,
@@ -525,24 +575,8 @@ def run_commit_check() -> tuple[int, list[model.ScopeResult]]:
             results.append(check_scope("PR title", ["--pr-title"], input_text=pr_title))
 
     # ---- 2. PR description ------------------------------------------------
-    if (
-        inputs.PR_BODY_AI_ATTRIBUTION_ENABLED or inputs.ai_label_name()
-    ) and context.is_pr_event():
-        pr_body = context.get_pr_body()
-        if inputs.PR_BODY_AI_ATTRIBUTION_ENABLED:
-            # An empty description is checked too: it has no AI declaration,
-            # which CC501 fails when [pull_request] ai_declaration_checkboxes
-            # names the boxes. The attribution rules pass empty text.
-            scope = check_scope(
-                "PR description", ["--ai-attribution-only"], input_text=pr_body or ""
-            )
-            name_the_line_changes(scope, pr_body or "")
-            results.append(skip_when_no_ai_rule_ran(scope))
-        elif pr_body:
-            scope = check_scope(
-                "PR description", ["--ai-attribution-only"], input_text=pr_body
-            )
-            PR_BODY_AI_TOOLS[:] = scope.ai_tools
+    if context.is_pr_event():
+        results.extend(run_description_check())
 
     # ---- 3. Commit message checks -----------------------------------------
     pr_commits: list[model.Commit] | None = None

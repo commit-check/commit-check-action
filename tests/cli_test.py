@@ -818,13 +818,23 @@ class TestCheckScopeAiTools(unittest.TestCase):
 
 
 class TestRunCommitCheckPrBody(unittest.TestCase):
+    checks_the_description = True
+
     def setUp(self):
         cli.PR_BODY_AI_TOOLS.clear()
         self.addCleanup(cli.PR_BODY_AI_TOOLS.clear)
 
-    def _run(self, pr_body_enabled, ai_label, body="Adds a parser."):
+    def _run(
+        self,
+        pr_body_enabled,
+        ai_label,
+        body="Adds a parser.",
+        checks=None,
+        login="octocat",
+        pr_event=True,
+    ):
         body_scope = model.ScopeResult(
-            label="PR description", checks=[], ai_tools=["OpenAI Codex"]
+            label="PR description", checks=list(checks or []), ai_tools=["OpenAI Codex"]
         )
         with (
             patch("action.inputs.PR_TITLE_ENABLED", False),
@@ -834,18 +844,22 @@ class TestRunCommitCheckPrBody(unittest.TestCase):
             patch("action.inputs.BRANCH_ENABLED", False),
             patch("action.inputs.AUTHOR_NAME_ENABLED", False),
             patch("action.inputs.AUTHOR_EMAIL_ENABLED", False),
-            patch("action.context.is_pr_event", return_value=True),
+            patch("action.context.is_pr_event", return_value=pr_event),
             patch("action.context.get_pr_body", return_value=body),
+            patch("action.context.get_pr_author_login", return_value=login),
             patch("action.cli.check_scope", return_value=body_scope) as mock_scope,
             patch("action.cli.run_other_checks", return_value=[]),
         ):
             _rc, results = cli.run_commit_check()
         return results, mock_scope
 
-    def test_pr_body_is_a_scope_checked_with_the_ai_rules_only(self):
+    def test_pr_body_is_a_scope_checked_with_every_description_rule(self):
         results, mock_scope = self._run(True, "false")
         mock_scope.assert_called_once_with(
-            "PR description", ["--ai-attribution-only"], input_text="Adds a parser."
+            "PR description",
+            ["--pr-body"],
+            input_text="Adds a parser.",
+            env={"GIT_AUTHOR_NAME": "octocat"},
         )
         self.assertEqual([r.label for r in results], ["PR description"])
 
@@ -855,8 +869,22 @@ class TestRunCommitCheckPrBody(unittest.TestCase):
         self.assertEqual(results[0].status, "skip")
         self.assertEqual(results[0].skip_reason, cli.AI_POLICY_IGNORED)
 
+    def test_the_skip_sits_beside_the_description_rules_that_ran(self):
+        issue = {"rule_id": "CC502", "check": "issue_reference", "status": "pass"}
+        results, _ = self._run(True, "false", checks=[issue])
+        self.assertEqual([c["rule_id"] for c in results[0].checks], ["CC502", "CC013"])
+        self.assertEqual(results[0].checks[1]["reason"], cli.AI_POLICY_IGNORED)
+
+    def test_the_policy_names_every_value_that_runs_the_rules(self):
+        self.assertIn('"require"', cli.AI_POLICY_IGNORED)
+
     def test_a_rule_that_ran_keeps_its_verdict(self):
         checks = [{"rule_id": "CC013", "check": "ai_attribution", "status": "pass"}]
+        scope = model.ScopeResult(label="PR description", checks=list(checks))
+        self.assertEqual(cli.skip_when_no_ai_rule_ran(scope).checks, checks)
+
+    def test_the_declaration_counts_as_an_ai_rule(self):
+        checks = [{"rule_id": "CC501", "check": "ai_declaration", "status": "pass"}]
         scope = model.ScopeResult(label="PR description", checks=list(checks))
         self.assertEqual(cli.skip_when_no_ai_rule_ran(scope).checks, checks)
 
@@ -864,32 +892,89 @@ class TestRunCommitCheckPrBody(unittest.TestCase):
         scope = model.ScopeResult(label="PR description", raw_text="Error: bad config")
         self.assertEqual(cli.skip_when_no_ai_rule_ran(scope).status, "fail")
 
+    def test_the_description_rules_report_a_scope_on_their_own(self):
+        """require_issue_reference or description_min_length need no input."""
+        failed = {"rule_id": "CC502", "check": "issue_reference", "status": "fail"}
+        results, mock_scope = self._run(False, "false", checks=[failed])
+        mock_scope.assert_called_once_with(
+            "PR description",
+            ["--pr-body", "--ai-attribution", "ignore"],
+            input_text="Adds a parser.",
+            env={"GIT_AUTHOR_NAME": "octocat"},
+        )
+        self.assertEqual([r.label for r in results], ["PR description"])
+        self.assertEqual(results[0].status, "fail")
+
+    def test_the_declaration_waits_for_the_input(self):
+        """The CLI runs CC501 under "ignore" too: it is left out, like the AI rules."""
+        declared = {"rule_id": "CC501", "check": "ai_declaration", "status": "fail"}
+        issue = {"rule_id": "CC502", "check": "issue_reference", "status": "pass"}
+        results, _ = self._run(False, "false", checks=[declared, issue])
+        self.assertEqual([c["rule_id"] for c in results[0].checks], ["CC502"])
+        self.assertEqual(results[0].status, "pass")
+
+    def test_the_length_rule_reports_a_scope_on_its_own(self):
+        short = {
+            "rule_id": "CC503",
+            "check": "description_min_length",
+            "status": "fail",
+        }
+        results, _ = self._run(False, "false", checks=[short])
+        self.assertEqual([r.label for r in results], ["PR description"])
+
+    def test_no_description_rule_reports_no_scope(self):
+        """With none set, the description is not a scope: nothing was asked."""
+        declared = {"rule_id": "CC501", "check": "ai_declaration", "status": "fail"}
+        for checks in ([], [declared]):
+            with self.subTest(checks=checks):
+                results, _ = self._run(False, "false", checks=checks)
+                self.assertEqual(results, [])
+
+    def test_a_config_the_cli_cannot_read_is_reported(self):
+        broken = model.ScopeResult(label="PR description", raw_text="Error: bad config")
+        with (
+            patch("action.inputs.PR_BODY_AI_ATTRIBUTION_ENABLED", False),
+            patch("action.context.get_pr_body", return_value="x"),
+            patch("action.context.get_pr_author_login", return_value=""),
+            patch("action.cli.check_scope", return_value=broken),
+        ):
+            self.assertEqual(cli.run_description_check(), [broken])
+
     def test_ai_label_alone_reads_it_but_reports_no_scope(self):
         results, mock_scope = self._run(False, "true")
         mock_scope.assert_called_once()
         self.assertEqual(results, [])
         self.assertEqual(cli.PR_BODY_AI_TOOLS, ["OpenAI Codex"])
 
-    def test_off_by_default(self):
-        results, mock_scope = self._run(False, "false")
+    def test_outside_a_pull_request_nothing_is_read(self):
+        results, mock_scope = self._run(False, "false", pr_event=False)
         mock_scope.assert_not_called()
         self.assertEqual(results, [])
 
     def test_no_description_is_checked_as_empty_text(self):
-        """A description left empty has no AI declaration for CC501 to find."""
+        """An empty description names no issue and has no AI declaration."""
         results, mock_scope = self._run(True, "true", body=None)
         mock_scope.assert_called_once_with(
-            "PR description", ["--ai-attribution-only"], input_text=""
+            "PR description",
+            ["--pr-body"],
+            input_text="",
+            env={"GIT_AUTHOR_NAME": "octocat"},
         )
         self.assertEqual([r.label for r in results], ["PR description"])
 
     def test_no_description_nothing_to_label(self):
-        results, mock_scope = self._run(False, "true", body=None)
-        mock_scope.assert_not_called()
+        results, _ = self._run(False, "true", body=None)
         self.assertEqual(results, [])
+        self.assertEqual(cli.PR_BODY_AI_TOOLS, [])
+
+    def test_without_a_login_git_decides_the_author(self):
+        _results, mock_scope = self._run(True, "false", login="")
+        self.assertIsNone(mock_scope.call_args.kwargs["env"])
 
 
 class TestDescriptionLineChanges(unittest.TestCase):
+    checks_the_description = True
+
     BODY = "## Summary\nAdds a parser.\n\nLink to Devin run: https://app.devin.ai/sessions/1\n"
 
     def _scope(self, *checks):
