@@ -217,15 +217,19 @@ PR_BODY_AI_TOOLS: list[str] = []
 _RELAYED_NOTICES: set[str] = set()
 
 
-def _relay_cli_notices(text: str) -> None:
+def _relay_cli_notices(text: str, shown: list[str] | None = None) -> None:
     """Put the CLI's stderr in the job log, without repeating it.
 
     The Action runs commit-check once per scope and once per commit in the
     pull request, and a notice about the configuration is the same every
-    time; printed on each run it would bury the findings.
+    time; printed on each run it would bury the findings. A line that says
+    what one of ``shown`` says is left out: the report and an annotation
+    carry it (``config_notices``).
     """
     for line in text.splitlines():
         line = line.strip()
+        if any(line.endswith(message) for message in shown or []):
+            continue
         if line and line not in _RELAYED_NOTICES:
             _RELAYED_NOTICES.add(line)
             print(f"commit-check: {escape._log_safe(line)}", file=sys.stderr)
@@ -262,10 +266,10 @@ def run_check_json(
     )
     out = result.stdout or ""
     err = result.stderr or ""
-    _relay_cli_notices(err)
     try:
-        return result.returncode, json.loads(out), out
+        data = json.loads(out)
     except json.JSONDecodeError:
+        _relay_cli_notices(err)
         # Whatever went wrong, the operator needs everything the CLI said,
         # so stderr joins stdout here -- and only here, where there is no
         # JSON left to protect. It is often the whole story: a config the
@@ -275,6 +279,29 @@ def run_check_json(
             return result.returncode, None, out
         parts = [part for part in (out.strip(), err.strip()) if part]
         return result.returncode, None, "\n".join(parts)
+    _relay_cli_notices(err, config_notices(data))
+    return result.returncode, data, out
+
+
+def config_notices(data: Any) -> list[str]:
+    """What the CLI says is wrong with the config: a misspelt or unknown
+    setting, a value it could not read, a parent it could not load.
+
+    It lists them under ``notices`` (commit-check 2.24.0 and later), and
+    each one means a rule may not run as the config intends. A notice about
+    a flag the Action passed (``--files`` with nothing configured) is left
+    out: the scope it skipped already says why.
+    """
+    notices = data.get("notices") if isinstance(data, dict) else None
+    if not isinstance(notices, list):
+        return []
+    return [
+        str(notice["message"])
+        for notice in notices
+        if isinstance(notice, dict)
+        and notice.get("message")
+        and not str(notice.get("setting") or "").startswith("--")
+    ]
 
 
 def check_scope(
@@ -298,6 +325,7 @@ def check_scope(
             sha=sha,
             ai_tools=[str(t) for t in tools] if isinstance(tools, list) else [],
             text=input_text or "",
+            notices=config_notices(data),
         )
     return model.ScopeResult(label=label, raw_text=raw, sha=sha)
 

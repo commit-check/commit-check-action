@@ -35,6 +35,9 @@ class ScopeResult:
     #: What an author check looked at (the name or the email), which the CLI
     #: does not report for a skipped one; the listing shows it in that row.
     subject: str = ""
+    #: What the CLI found wrong with the config (``cli.config_notices``).
+    #: Never part of the ``result`` output.
+    notices: list[str] = field(default_factory=list)
 
     @property
     def display_label(self) -> str:
@@ -94,6 +97,11 @@ class ScopeResult:
     def warnings(self) -> list[dict[str, str]]:
         """The checks reported as warnings in this scope."""
         return [c for c in self.checks if c["status"] == "warn"]
+
+
+def config_notices(results: list[ScopeResult]) -> list[str]:
+    """The config notices of every scope, each once, in order."""
+    return list(dict.fromkeys(n for scope in results for n in scope.notices))
 
 
 def overall_status(results: list[ScopeResult]) -> str:
