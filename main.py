@@ -22,10 +22,17 @@ from action import base_config, cli, inputs, publish, render
 
 def _reconfigure_io() -> None:
     """Reconfigure stdout/stderr to UTF-8 so emoji and check marks never
-    crash on runners with legacy encodings (e.g. cp1252 on Windows)."""
+    crash on runners with legacy encodings (e.g. cp1252 on Windows).
+
+    Both streams are also line-buffered. On a runner stdout is a pipe, so it
+    was block-buffered while stderr was not: every stderr warning landed
+    above the whole report in the step log, and stdout lines such as
+    "Creating a new comment" came out last, after the warning saying the
+    comment had failed.
+    """
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
 
 def log_error_and_exit(ret_code: int) -> None:

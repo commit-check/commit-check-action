@@ -383,6 +383,10 @@ class _StubGithubException(Exception):
         self.data = data
 
 
+class _RateLimited(_StubGithubException):
+    """Stands in for github.RateLimitExceededException."""
+
+
 class TestAddPrCommentsFailures(unittest.TestCase):
     """Posting the comment is best-effort, but it must never fail silently.
 
@@ -391,9 +395,9 @@ class TestAddPrCommentsFailures(unittest.TestCase):
     on the page says why.
     """
 
-    def _run(self, side_effect):
+    def _run(self, side_effect, summary_path=None, comments=()):
         mock_pull_request = MagicMock()
-        mock_pull_request.get_comments.return_value = []
+        mock_pull_request.get_comments.return_value = list(comments)
         mock_pull_request.create_comment.side_effect = side_effect
         mock_repo = MagicMock()
         mock_repo.get_issue.return_value = mock_pull_request
@@ -401,6 +405,7 @@ class TestAddPrCommentsFailures(unittest.TestCase):
         github_module = MagicMock()
         github_module.GithubException = _StubGithubException
         github_module.Github.return_value.get_repo.return_value = mock_repo
+        github_module.RateLimitExceededException = _RateLimited
 
         with (
             patch("action.inputs.PR_COMMENTS_ENABLED", True),
@@ -415,6 +420,8 @@ class TestAddPrCommentsFailures(unittest.TestCase):
                 },
             ),
             patch.dict(sys.modules, {"github": github_module}),
+            patch("action.inputs.JOB_SUMMARY_ENABLED", summary_path is not None),
+            patch("action.inputs.GITHUB_STEP_SUMMARY", summary_path),
             patch("builtins.print") as mock_print,
         ):
             rc = publish.add_pr_comments([fail_scope()])
@@ -450,6 +457,108 @@ class TestAddPrCommentsFailures(unittest.TestCase):
                 warning = next(w for w in printed if "::warning::" in w)
                 self.assertIn("pull-requests: write", warning)
                 self.assertIn("status 403", warning)
+
+    def test_forbidden_explains_the_missing_comment_in_the_summary(self):
+        # A 403 leaves the run green with no comment; the annotation is easy
+        # to miss, so the summary says what happened and how to grant it.
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, _ = self._run(
+            _StubGithubException(403, {"message": "Resource not accessible"}),
+            summary_path=summary_path,
+        )
+        self.assertEqual(rc, 0)
+        with open(summary_path, encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("PR Comment Not Posted", content)
+        self.assertIn("pull-requests: write", content)
+        self.assertNotIn("fork", content)
+
+    def test_summary_note_does_not_turn_the_footer_into_a_heading(self):
+        # The report ends on its footer line; "---" right under a text line
+        # is a setext underline, so the rule needs a blank line above it.
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        with open(summary_path, "w", encoding="utf-8") as f:
+            f.write("<sub>Checked by Commit Check</sub>")
+        self._run(_StubGithubException(403, None), summary_path=summary_path)
+        with open(summary_path, encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("</sub>\n\n---\n\n### ", content)
+
+    def test_forbidden_without_a_summary_writes_no_note(self):
+        rc, _ = self._run(_StubGithubException(403, None))
+        self.assertEqual(rc, 0)
+
+    def test_rate_limit_refusal_adds_no_permissions_note(self):
+        # A rate limit also answers 403; granting permissions cannot fix it.
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, printed = self._run(
+            _StubGithubException(403, {"message": "API rate limit exceeded"}),
+            summary_path=summary_path,
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("::warning::" in w for w in printed), printed)
+        self.assertFalse(os.path.exists(summary_path))
+
+    def test_secondary_rate_limit_adds_no_permissions_note(self):
+        # PyGithub raises RateLimitExceededException for secondary limits too,
+        # whose message need not say "rate limit".
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, _ = self._run(
+            _RateLimited(403, {"message": "Forbidden"}), summary_path=summary_path
+        )
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(summary_path))
+
+    def test_refusals_no_permission_fixes_add_no_note(self):
+        # Secondary limits PyGithub does not classify, and a locked pull request.
+        for message in (
+            "You have triggered an abuse detection mechanism.",
+            "Unable to create comment because issue is locked.",
+        ):
+            with self.subTest(message=message):
+                summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+                rc, _ = self._run(
+                    _StubGithubException(403, {"message": message}),
+                    summary_path=summary_path,
+                )
+                self.assertEqual(rc, 0)
+                self.assertFalse(os.path.exists(summary_path))
+
+    def test_refused_cleanup_after_an_update_adds_no_note(self):
+        # The report was edited in place; only deleting an old copy failed.
+        def own(body):
+            comment = MagicMock()
+            comment.body = f"{render.COMMENT_MARKER}\n{body}"
+            comment.user.type = "Bot"
+            return comment
+
+        old, target = own("old"), own("stale report")
+        old.delete.side_effect = _StubGithubException(403, None)
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, _ = self._run(None, summary_path=summary_path, comments=[old, target])
+        self.assertEqual(rc, 0)
+        target.edit.assert_called_once()
+        self.assertFalse(os.path.exists(summary_path))
+
+    def test_a_failed_summary_write_stays_best_effort(self):
+        # The note is written from an exception handler; an OSError there
+        # must not escape and fail the step.
+        missing_dir = os.path.join(tempfile.mkdtemp(), "gone", "summary.txt")
+        rc, printed = self._run(
+            _StubGithubException(403, None), summary_path=missing_dir
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(
+            any("Unable to write to the job summary" in w for w in printed), printed
+        )
+
+    def test_other_api_errors_add_no_summary_note(self):
+        summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+        rc, _ = self._run(
+            _StubGithubException(500, {"message": "boom"}), summary_path=summary_path
+        )
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(summary_path))
 
     def test_other_api_errors_are_annotated(self):
         rc, printed = self._run(_StubGithubException(500, {"message": "boom"}))
