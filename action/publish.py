@@ -186,7 +186,12 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
         return 0
 
     try:
-        from github import Auth, Github, GithubException  # type: ignore
+        from github import (  # type: ignore
+            Auth,
+            Github,
+            GithubException,
+            RateLimitExceededException,
+        )
     except ImportError as e:
         # Imported here, so it has to be caught here. Leaving it inside the
         # try below would bind GithubException only on success — and an
@@ -248,12 +253,15 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
             )
             # The annotation alone is easy to miss on a green run: the
             # summary is where a reader looks for the comment that never came.
-            # A rate limit also answers 403, and more permissions do not fix
-            # it, so that case keeps just the warning. PyGithub raises its own
-            # subclass for both kinds, including secondary limits whose message
-            # never says "rate limit"; the text is the fallback.
-            rate_limited = _is_rate_limit(e, detail)
-            if not posted and not rate_limited:
+            # A rate limit or a locked pull request also answers 403, and no
+            # permission fixes either, so those keep just the warning. The text
+            # covers secondary limits PyGithub does not classify.
+            text = (detail or "").lower()
+            permission_fixes_it = not (
+                isinstance(e, RateLimitExceededException)
+                or any(w in text for w in ("rate limit", "abuse detection", "locked"))
+            )
+            if not posted and permission_fixes_it:
                 _add_summary_note(
                     "PR Comment Not Posted",
                     "GitHub refused the comment (403 Forbidden): this job's "
@@ -276,22 +284,6 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
     except Exception as e:  # noqa: BLE001 - the comment is best-effort
         print(f"::warning::Unable to post PR comment: {e}", file=sys.stderr)
         return 0
-
-
-def _is_rate_limit(error: Exception, detail: str | None) -> bool:
-    """Whether a 403 from the API is a rate limit rather than a refusal."""
-    try:
-        import github  # type: ignore
-
-        rate_limit_error = getattr(github, "RateLimitExceededException", None)
-    except ImportError:
-        rate_limit_error = None
-    if isinstance(rate_limit_error, type) and isinstance(error, rate_limit_error):
-        return True
-    # GitHub's older wording for a secondary limit, which PyGithub does not
-    # always classify, names neither "rate limit" nor a permission.
-    text = (detail or "").lower()
-    return "rate limit" in text or "abuse detection" in text
 
 
 def _add_summary_note(title: str, body: str) -> None:

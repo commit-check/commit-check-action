@@ -383,6 +383,10 @@ class _StubGithubException(Exception):
         self.data = data
 
 
+class _RateLimited(_StubGithubException):
+    """Stands in for github.RateLimitExceededException."""
+
+
 class TestAddPrCommentsFailures(unittest.TestCase):
     """Posting the comment is best-effort, but it must never fail silently.
 
@@ -391,7 +395,7 @@ class TestAddPrCommentsFailures(unittest.TestCase):
     on the page says why.
     """
 
-    def _run(self, side_effect, summary_path=None, comments=(), rate_limit=None):
+    def _run(self, side_effect, summary_path=None, comments=()):
         mock_pull_request = MagicMock()
         mock_pull_request.get_comments.return_value = list(comments)
         mock_pull_request.create_comment.side_effect = side_effect
@@ -401,8 +405,7 @@ class TestAddPrCommentsFailures(unittest.TestCase):
         github_module = MagicMock()
         github_module.GithubException = _StubGithubException
         github_module.Github.return_value.get_repo.return_value = mock_repo
-        if rate_limit is not None:
-            github_module.RateLimitExceededException = rate_limit
+        github_module.RateLimitExceededException = _RateLimited
 
         with (
             patch("action.inputs.PR_COMMENTS_ENABLED", True),
@@ -499,38 +502,27 @@ class TestAddPrCommentsFailures(unittest.TestCase):
     def test_secondary_rate_limit_adds_no_permissions_note(self):
         # PyGithub raises RateLimitExceededException for secondary limits too,
         # whose message need not say "rate limit".
-        class _RateLimited(_StubGithubException):
-            pass
-
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
-        message = {"message": "You have triggered an abuse detection mechanism."}
-        with patch.dict(
-            sys.modules,
-            {"github": MagicMock(RateLimitExceededException=_RateLimited)},
-        ):
-            self.assertTrue(publish._is_rate_limit(_RateLimited(403, message), None))
-            self.assertFalse(
-                publish._is_rate_limit(_StubGithubException(403, message), None)
-            )
         rc, _ = self._run(
-            _RateLimited(403, message),
-            summary_path=summary_path,
-            rate_limit=_RateLimited,
+            _RateLimited(403, {"message": "Forbidden"}), summary_path=summary_path
         )
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(summary_path))
 
-    def test_rate_limit_check_without_pygithub_uses_the_message(self):
-        with patch.dict(sys.modules, {"github": None}):
-            self.assertTrue(
-                publish._is_rate_limit(RuntimeError(), "API rate limit exceeded")
-            )
-            self.assertFalse(publish._is_rate_limit(RuntimeError(), "Forbidden"))
-            self.assertTrue(
-                publish._is_rate_limit(
-                    RuntimeError(), "You have triggered an abuse detection mechanism."
+    def test_refusals_no_permission_fixes_add_no_note(self):
+        # Secondary limits PyGithub does not classify, and a locked pull request.
+        for message in (
+            "You have triggered an abuse detection mechanism.",
+            "Unable to create comment because issue is locked.",
+        ):
+            with self.subTest(message=message):
+                summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
+                rc, _ = self._run(
+                    _StubGithubException(403, {"message": message}),
+                    summary_path=summary_path,
                 )
-            )
+                self.assertEqual(rc, 0)
+                self.assertFalse(os.path.exists(summary_path))
 
     def test_refused_cleanup_after_an_update_adds_no_note(self):
         # The report was edited in place; only deleting an old copy failed.
