@@ -674,6 +674,11 @@ def render_step_log(results: list[model.ScopeResult]) -> None:
             print(_coloured(escape._log_safe(line)))
         print("::endgroup::")
 
+    for notice in model.config_notices(results):
+        print(
+            f"::warning title=commit-check config::{escape._annotation_escape(notice)}"
+        )
+
     errors: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
     for scope in results:
@@ -1157,6 +1162,33 @@ DRY_RUN_NOTE = (
 )
 
 
+def _md_text(text: str) -> str:
+    """Text the CLI wrote about the config, inert as Markdown.
+
+    It quotes setting names from the repository's config, which a pull
+    request can change, so nothing in it may turn into a link, emphasis or
+    HTML.
+    """
+    return re.sub(r"([\\`*_\[\]<>|])", r"\\\1", text)
+
+
+def _config_alert(results: list[model.ScopeResult]) -> list[str]:
+    """A warning box naming what the CLI found wrong with the config.
+
+    A misspelt setting is ignored, so a rule the config meant to turn on
+    does not run, and the report would otherwise read as if it had.
+    """
+    notices = model.config_notices(results)
+    if not notices:
+        return []
+    lines = ["> [!WARNING]", "> **The config may not work as intended.**"]
+    if len(notices) == 1:
+        lines.append(f"> {_md_text(notices[0])}")
+    else:
+        lines.extend(f"> - {_md_text(notice)}" for notice in notices)
+    return [*lines, ""]
+
+
 def render_report(results: list[model.ScopeResult], detail: str = "full") -> str:
     """Render the Markdown report shared by the job summary and PR comment.
 
@@ -1203,6 +1235,7 @@ def render_report(results: list[model.ScopeResult], detail: str = "full") -> str
         lines.extend([_group_lines(results), ""])
     if skipped and _skip_reasons(results):
         lines.extend([_skip_reasons(results), ""])
+    lines.extend(_config_alert(results))
     if detail == "headline":
         what = "The findings and how to fix them" if failed or warned else "All checks"
         lines.extend([_elsewhere(what), "", _report_footer()])
