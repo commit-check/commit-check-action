@@ -1727,6 +1727,25 @@ class TestListingRows(unittest.TestCase):
         )
 
 
+class TestDryRunReport(unittest.TestCase):
+    """With dry-run the job stays green, and the report must not say otherwise."""
+
+    def test_a_failure_is_marked_as_not_enforced(self):
+        with patch("action.inputs.DRY_RUN_ENABLED", True):
+            report = render.render_report([fail_scope("Commit 1/1")])
+        self.assertIn('alt="⚠"', report.splitlines()[1])
+        self.assertIn("Commit Check failed (dry run)\n", report)
+        self.assertIn(f"\n\n{render.DRY_RUN_NOTE}\n\n", report)
+        # The findings are reported in full, as without dry-run.
+        self.assertIn("```diff\n", report)
+
+    def test_a_pass_reads_the_same_as_without_it(self):
+        with patch("action.inputs.DRY_RUN_ENABLED", True):
+            report = render.render_report([pass_scope()])
+        self.assertIn("Commit Check passed\n", report)
+        self.assertNotIn("Dry run", report)
+
+
 class TestConfigNoticesInTheReport(unittest.TestCase):
     def test_one_notice_is_one_line_in_a_warning_box(self):
         scope = pass_scope("Branch")
