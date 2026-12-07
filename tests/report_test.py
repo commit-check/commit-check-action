@@ -921,15 +921,12 @@ class TestPrCommentSizeLimit(unittest.TestCase):
 class TestUnparsableScopeInTheReport(unittest.TestCase):
     """A CLI response that is not JSON is a failure with no rule to link."""
 
-    def test_the_diff_points_at_the_step_log(self):
+    def test_the_diff_says_what_the_cli_said(self):
         scope = model.ScopeResult(label="Branch", raw_text="Error: cchk.toml: oops")
         body = render.render_report([scope])
         self.assertIn("Commit Check failed\n", body)
         self.assertIn(
-            "```diff\n"
-            "@@ Branch @@\n"
-            "# the output could not be parsed, see the step log\n"
-            "```\n",
+            "```diff\n@@ Branch @@\n# Error: cchk.toml: oops\n```\n",
             body,
         )
         # No rule spoke, so there is none to link and nothing to instruct.
@@ -937,6 +934,54 @@ class TestUnparsableScopeInTheReport(unittest.TestCase):
         self.assertNotIn("How to fix", body)
         # The listing is where the raw output went.
         self.assertIn("  ✖ branch\n      Error: cchk.toml: oops\n", body)
+
+    def test_a_refused_config_is_one_hunk_for_every_scope(self):
+        said = "Error: cchk.toml: Expected ']'"
+        results = [
+            model.ScopeResult(label="PR description", raw_text=said),
+            model.ScopeResult(label="Commit 1/1", sha=SHA_A, raw_text=said),
+            model.ScopeResult(label="Branch", raw_text=said),
+        ]
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+            body = render.render_report(results)
+        self.assertIn(
+            "```diff\n@@ All 3 checks @@\n# " + said + "\n```\n",
+            body,
+        )
+        # Nothing in the commit has to change, so there is no link to it.
+        self.assertNotIn("<sub>Commits:", body)
+
+    def test_a_few_scopes_stopped_alike_are_named(self):
+        said = "Error: x"
+        results = [
+            model.ScopeResult(label="PR description", raw_text=said),
+            model.ScopeResult(label="Commit 1/1", sha=SHA_A, raw_text=said),
+            pass_scope("Branch"),
+        ]
+        self.assertEqual(
+            render._diff_block(results)[1], "@@ PR description, d87faca @@"
+        )
+
+    def test_many_scopes_stopped_alike_are_counted(self):
+        results = [
+            model.ScopeResult(
+                label=f"Commit {i}/5", sha=f"{i}" * 40, raw_text="Error: x"
+            )
+            for i in range(1, 6)
+        ]
+        self.assertEqual(render._diff_block(results)[1], "@@ All 5 checks @@")
+        results.append(pass_scope("Branch"))
+        self.assertEqual(render._diff_block(results)[1], "@@ 5 checks @@")
+
+    def test_different_messages_keep_their_own_hunks(self):
+        results = [
+            model.ScopeResult(label="Branch", raw_text="Error: a"),
+            fail_scope("Commit 1/1"),
+            model.ScopeResult(label="Author name", raw_text="Error: b"),
+        ]
+        block = "\n".join(render._diff_block(results))
+        self.assertIn("@@ Branch @@\n# Error: a\n", block)
+        self.assertIn("@@ Author name @@\n# Error: b\n", block)
 
     def test_it_never_reaches_the_warnings(self):
         scope = model.ScopeResult(label="Branch", raw_text="garbage")
@@ -1550,14 +1595,10 @@ class TestFilesInTheReport(unittest.TestCase):
         )
         self.assertEqual(render._row_label(scope), "files")
 
-    def test_unparsable_output_points_to_the_step_log(self):
+    def test_unparsable_output_says_what_the_cli_said(self):
         scope = model.ScopeResult(label="Files", sha=SHA_A, raw_text="Traceback ...")
         self.assertEqual(
-            render._hunk(scope, "fail"),
-            [
-                "@@ d87faca files @@",
-                "# the output could not be parsed, see the step log",
-            ],
+            render._hunk(scope, "fail"), ["@@ d87faca files @@", "# Traceback ..."]
         )
 
     def test_how_to_fix_gives_each_finding_a_line_and_no_reword_commands(self):

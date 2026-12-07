@@ -283,8 +283,7 @@ class TestRenderStepLog(unittest.TestCase):
         self.assertIn("  ✖ 5584f46      feat: add login page\n", output)
         self.assertIn("  ✖ d87faca\n", output)
         self.assertIn(
-            "::error title=Commit Check: Commit 3/3 (d87faca)::output could not "
-            "be parsed\n",
+            "::error title=Commit Check: Commit 3/3 (d87faca)::garbage\n",
             output,
         )
 
@@ -418,6 +417,40 @@ class TestRenderStepLog(unittest.TestCase):
             output = self._run([pass_scope("Branch")])
         self.assertIn("✔ Commit Check: all checks passed", output)
         self.assertNotIn("dry-run", output)
+
+
+class TestUnparsableOutputInTheLog(unittest.TestCase):
+    """What the CLI said instead of JSON is the annotation, said once."""
+
+    def _run(self, results):
+        buffer = io.StringIO()
+        with patch("sys.stdout", buffer):
+            render.render_step_log(results)
+        return buffer.getvalue()
+
+    def test_a_refused_config_is_one_annotation_with_its_reason(self):
+        said = "Error: cchk.toml: Expected ']' at the end of a table declaration"
+        results = [
+            model.ScopeResult(label="PR description", raw_text=said),
+            model.ScopeResult(label="Commit 1/2", sha=SHA_A, raw_text=said),
+            model.ScopeResult(label="Commit 2/2", sha=SHA_B, raw_text=said),
+            model.ScopeResult(label="Branch", raw_text=said),
+        ]
+        output = self._run(results)
+        self.assertEqual(output.count("::error"), 1)
+        self.assertIn(f"::error title=Commit Check: all 4 checks::{said}\n", output)
+        output = self._run([*results[:2], fail_scope("Commit 3/3")])
+        self.assertIn(f"::error title=Commit Check: 2 checks::{said}\n", output)
+        self.assertNotIn("could not be parsed", output)
+
+    def test_a_crash_names_its_last_line(self):
+        scope = model.ScopeResult(
+            label="Branch",
+            raw_text="Traceback (most recent call last):\n  File x\nValueError: bad",
+        )
+        self.assertIn(
+            "::error title=Commit Check: Branch::ValueError: bad\n", self._run([scope])
+        )
 
 
 class TestConfigNoticesInTheLog(unittest.TestCase):

@@ -681,13 +681,19 @@ def render_step_log(results: list[model.ScopeResult]) -> None:
 
     errors: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
+    # What the CLI said instead of JSON, once per distinct message: a config
+    # it refused says the same for every scope.
+    raw: dict[str, list[model.ScopeResult]] = {}
     for scope in results:
-        if scope.status in ("pass", "skip"):
-            continue
-        if scope.raw_text and not scope.checks:
-            errors.append(
-                (f"Commit Check: {scope.display_label}", "output could not be parsed")
-            )
+        if _is_raw(scope):
+            raw.setdefault(_raw_reason(scope), []).append(scope)
+    for reason, scopes in raw.items():
+        what = scopes[0].display_label if len(scopes) == 1 else f"{len(scopes)} checks"
+        if len(scopes) > 1 and len(scopes) == len(results):
+            what = f"all {len(scopes)} checks"
+        errors.append((f"Commit Check: {what}", reason))
+    for scope in results:
+        if scope.status in ("pass", "skip") or _is_raw(scope):
             continue
         for check in scope.failures:
             errors.append((_rule_label(check), _annotation_body(scope, check)))
@@ -876,6 +882,31 @@ def _group_lines(results: list[model.ScopeResult]) -> str:
     )
 
 
+def _raw_reason(scope: model.ScopeResult) -> str:
+    """What the CLI said when it gave no JSON, in one line.
+
+    Usually it refused the config (``Error: cchk.toml: Expected ']' ...``);
+    a crash ends with the exception, on its last line.
+    """
+    lines = [line.strip() for line in scope.raw_text.splitlines() if line.strip()]
+    errors = [line for line in lines if line.startswith("Error:")]
+    return (errors or lines or ["commit-check gave no output"])[-1]
+
+
+def _is_raw(scope: model.ScopeResult) -> bool:
+    """Whether the CLI gave no JSON for this scope."""
+    return bool(scope.raw_text) and not scope.checks
+
+
+def _where(scope: model.ScopeResult) -> str:
+    """What a diff hunk is about: a short hash, ``5584f46 files``, a label."""
+    if scope.sha and scope.label.startswith("Commit"):
+        return scope.sha[:7]
+    if scope.sha and scope.label == cli.FILES_LABEL:
+        return f"{scope.sha[:7]} files"
+    return scope.label
+
+
 def _hunk(scope: model.ScopeResult, status: str) -> list[str]:
     """One scope's findings as a diff hunk.
 
@@ -884,13 +915,7 @@ def _hunk(scope: model.ScopeResult, status: str) -> list[str]:
     literal text to offer. GitHub colours all three in a ``diff`` block,
     which is the only colour a comment or a job summary can carry.
     """
-    if scope.sha and scope.label.startswith("Commit"):
-        where = scope.sha[:7]
-    elif scope.sha and scope.label == cli.FILES_LABEL:
-        where = f"{scope.sha[:7]} files"
-    else:
-        where = scope.label
-    lines = [f"@@ {where} @@"]
+    lines = [f"@@ {_where(scope)} @@"]
     if scope.label == cli.FILES_LABEL and scope.checks:
         # One finding per rule, each about a path of its own: the path it
         # found, then what to do about it.
@@ -915,8 +940,8 @@ def _hunk(scope: model.ScopeResult, status: str) -> list[str]:
             advice.append(_advice(check))
             checked = str(check.get("value") or "").strip()
             about_value |= not checked or checked.splitlines()[0].strip() == value
-    if scope.raw_text and not scope.checks:
-        advice.append("the output could not be parsed, see the step log")
+    if _is_raw(scope):
+        advice.append(_raw_reason(scope))
         about_value = True
     removed, added, advice = (list(dict.fromkeys(x)) for x in (removed, added, advice))
     if value and value not in removed:
@@ -948,7 +973,28 @@ def _diff_block(results: list[model.ScopeResult], status: str = "fail") -> list[
         if _findings(scope, status)
         or (status == "fail" and scope.raw_text and not scope.checks)
     ]
-    hunks = [_hunk(scope, status) for scope in scopes]
+    # A config the CLI refused fails every scope with the same words: one
+    # hunk says them once, for all the scopes they stopped.
+    hunks: list[list[str]] = []
+    covered: list[list[model.ScopeResult]] = []
+    by_reason: dict[str, int] = {}
+    for scope in scopes:
+        reason = _raw_reason(scope) if _is_raw(scope) else None
+        if reason is not None and reason in by_reason:
+            covered[by_reason[reason]].append(scope)
+            continue
+        if reason is not None:
+            by_reason[reason] = len(hunks)
+        hunks.append(_hunk(scope, status))
+        covered.append([scope])
+    for hunk, together in zip(hunks, covered):
+        if len(together) > 1:
+            names = [_where(scope) for scope in together]
+            if len(names) == len(results):
+                where = f"All {len(names)} checks"
+            else:
+                where = ", ".join(names) if len(names) <= 3 else f"{len(names)} checks"
+            hunk[0] = f"@@ {where} @@"
     shown = len(hunks) if len(hunks) <= MAX_HUNKS + HUNK_SLACK else MAX_HUNKS
     lines = _fenced("diff", [line for hunk in hunks[:shown] for line in hunk])
     if len(hunks) > shown:
@@ -958,8 +1004,10 @@ def _diff_block(results: list[model.ScopeResult], status: str = "fail") -> list[
     commits = list(
         dict.fromkeys(
             f"[`{scope.sha[:7]}`]({_commit_url(scope.sha)})"
-            for scope in scopes[:shown]
-            if _names_a_commit(scope) and _commit_url(scope.sha)
+            for together in covered[:shown]
+            for scope in together
+            # A commit the CLI could not judge has nothing in it to change.
+            if _names_a_commit(scope) and _commit_url(scope.sha) and not _is_raw(scope)
         )
     )
     rules = list(
