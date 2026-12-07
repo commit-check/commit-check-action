@@ -1418,3 +1418,55 @@ class TestRunCommitCheckFiles(unittest.TestCase):
             self._run(event="push"),
             [("Commit message", "h0"), ("Files", "h0"), ("Branch", "")],
         )
+
+
+class TestConfigNotices(unittest.TestCase):
+    """The CLI's ``notices`` say a setting was misspelt or could not be read."""
+
+    MISSPELT = (
+        "unknown setting [files] max_file_size is ignored; did you mean max_size?"
+    )
+
+    def setUp(self):
+        cli._RELAYED_NOTICES.clear()
+
+    def _output(self, *notices) -> str:
+        return json.dumps({"status": "pass", "checks": [], "notices": list(notices)})
+
+    def test_a_scope_carries_the_config_notices(self):
+        mock_result = MagicMock(
+            returncode=0,
+            stdout=self._output(
+                {"setting": "[files] max_file_size", "message": self.MISSPELT}
+            ),
+            stderr=f"⚠ {self.MISSPELT}\n",
+        )
+        err = io.StringIO()
+        with (
+            patch("subprocess.run", return_value=mock_result),
+            patch.object(sys, "stderr", err),
+        ):
+            scope = cli.check_scope("Branch", ["--branch"])
+        self.assertEqual(scope.notices, [self.MISSPELT])
+        # The report and an annotation carry it; the log does not repeat it.
+        self.assertEqual(err.getvalue(), "")
+
+    def test_a_notice_about_a_flag_is_left_to_its_scope(self):
+        data = {
+            "notices": [
+                {"setting": "--files", "message": "--files requested but nothing"},
+                {"setting": "[ai_attribution]", "message": "unknown setting"},
+            ]
+        }
+        self.assertEqual(cli.config_notices(data), ["unknown setting"])
+
+    def test_an_older_cli_or_a_bad_shape_has_none(self):
+        for data in (
+            None,
+            [],
+            {},
+            {"notices": "x"},
+            {"notices": ["x", {"setting": "a"}, {"message": ""}]},
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(cli.config_notices(data), [])
