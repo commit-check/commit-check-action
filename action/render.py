@@ -684,6 +684,8 @@ def render_step_log(results: list[model.ScopeResult]) -> None:
             raw.setdefault(_raw_reason(scope), []).append(scope)
     for reason, scopes in raw.items():
         what = scopes[0].display_label if len(scopes) == 1 else f"{len(scopes)} checks"
+        if len(scopes) > 1 and len(scopes) == len(results):
+            what = f"all {len(scopes)} checks"
         errors.append((f"Commit Check: {what}", reason))
     for scope in results:
         if scope.status in ("pass", "skip") or _is_raw(scope):

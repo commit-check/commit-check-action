@@ -438,7 +438,9 @@ class TestUnparsableOutputInTheLog(unittest.TestCase):
         ]
         output = self._run(results)
         self.assertEqual(output.count("::error"), 1)
-        self.assertIn(f"::error title=Commit Check: 4 checks::{said}\n", output)
+        self.assertIn(f"::error title=Commit Check: all 4 checks::{said}\n", output)
+        output = self._run([*results[:2], fail_scope("Commit 3/3")])
+        self.assertIn(f"::error title=Commit Check: 2 checks::{said}\n", output)
         self.assertNotIn("could not be parsed", output)
 
     def test_a_crash_names_its_last_line(self):
