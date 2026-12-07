@@ -73,6 +73,18 @@ def _checked_out_config() -> tuple[str, bytes] | None:
     return None
 
 
+def _same_text(a: tuple[str, bytes] | None, b: tuple[str, bytes] | None) -> bool:
+    """Whether two (path, contents) are the same file, whatever its line endings.
+
+    A Windows runner checks text out with CRLF (``core.autocrlf``), so the
+    checked-out config never equals its blob byte for byte, and every pull
+    request was told it changes the config.
+    """
+    if a is None or b is None:
+        return a is b
+    return a[0] == b[0] and a[1].replace(b"\r\n", b"\n") == b[1].replace(b"\r\n", b"\n")
+
+
 def _local_parent(data: bytes) -> str | None:
     """A config's ``inherit_from`` when it names a local file.
 
@@ -208,7 +220,7 @@ def _stage_base_config(sha: str) -> bool:
                 f.write(parent_data)
 
     CONFIG_ARGS[:] = ["--config", target]
-    if _checked_out_config() != found:
+    if not _same_text(_checked_out_config(), found):
         if found is None:
             text = (
                 "This pull request adds a commit-check config. The checks "

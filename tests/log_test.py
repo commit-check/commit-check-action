@@ -451,3 +451,18 @@ class TestUnparsableOutputInTheLog(unittest.TestCase):
         self.assertIn(
             "::error title=Commit Check: Branch::ValueError: bad\n", self._run([scope])
         )
+
+
+class TestConfigNoticesInTheLog(unittest.TestCase):
+    def test_each_notice_is_one_warning_annotation(self):
+        first, second = pass_scope("Commit 1/2"), pass_scope("Commit 2/2")
+        first.notices = second.notices = ["unknown setting [x] is ignored"]
+        buffer = io.StringIO()
+        with patch("sys.stdout", buffer):
+            render.render_step_log([first, second])
+        self.assertEqual(
+            buffer.getvalue().count(
+                "::warning title=commit-check config::unknown setting [x] is ignored\n"
+            ),
+            1,
+        )

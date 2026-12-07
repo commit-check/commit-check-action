@@ -233,6 +233,28 @@ class TestConfigSource(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(out, "")
 
+    def test_a_crlf_checkout_of_the_same_config_says_nothing(self):
+        # A Windows runner checks text out with CRLF (core.autocrlf), so the
+        # file on disk differs from its blob byte for byte.
+        base = self._commit({"cchk.toml": "[commit]\nsubject_max_length = 20\n"})
+        self._commit({"README.md": "hi\n"})
+        with open(os.path.join(self.repo, "cchk.toml"), "wb") as f:
+            f.write(b"[commit]\r\nsubject_max_length = 20\r\n")
+        self._base(base)
+        ok, out = self._use_base()
+        self.assertTrue(ok)
+        self.assertEqual(out, "")
+
+    def test_a_crlf_checkout_of_a_changed_config_still_says_so(self):
+        base = self._commit({"cchk.toml": "[commit]\nsubject_max_length = 20\n"})
+        self._commit({"README.md": "hi\n"})
+        with open(os.path.join(self.repo, "cchk.toml"), "wb") as f:
+            f.write(b"[commit]\r\nsubject_max_length = 200\r\n")
+        self._base(base)
+        ok, out = self._use_base()
+        self.assertTrue(ok)
+        self.assertIn("This pull request changes the commit-check config", out)
+
     def test_a_base_commit_the_event_lacks_fails_closed(self):
         self._base(None)
         ok, out = self._use_base()

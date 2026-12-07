@@ -1766,3 +1766,33 @@ class TestListingRows(unittest.TestCase):
             [(s.label, s.subject) for s in results],
             [("Author name", "Dev"), ("Author email", "dev@example.org")],
         )
+
+
+class TestConfigNoticesInTheReport(unittest.TestCase):
+    def test_one_notice_is_one_line_in_a_warning_box(self):
+        scope = pass_scope("Branch")
+        scope.notices = ["unknown setting [files] max_file_size is ignored"]
+        report = render.render_report([scope])
+        self.assertIn(
+            "> [!WARNING]\n"
+            "> **The config may not work as intended.**\n"
+            "> unknown setting \\[files\\] max\\_file\\_size is ignored\n",
+            report,
+        )
+
+    def test_several_notices_are_listed_once_each(self):
+        first, second = pass_scope("Commit 1/2"), pass_scope("Commit 2/2")
+        first.notices = ["a is ignored", "b is ignored"]
+        second.notices = ["b is ignored"]
+        report = render.render_report([first, second])
+        self.assertIn("> - a is ignored\n> - b is ignored\n", report)
+        self.assertEqual(report.count("b is ignored"), 1)
+
+    def test_a_setting_name_cannot_inject_markdown(self):
+        scope = pass_scope("Branch")
+        scope.notices = ["unknown setting [x](https://evil) <img src=x> is ignored"]
+        report = render.render_report([scope])
+        self.assertIn("\\[x\\](https://evil) \\<img src=x\\>", report)
+
+    def test_no_notice_no_box(self):
+        self.assertNotIn("[!WARNING]", render.render_report([pass_scope()]))
