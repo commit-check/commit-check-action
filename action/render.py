@@ -1150,6 +1150,13 @@ def _elsewhere(what: str) -> str:
     return f"{what} are in the {place} of this run."
 
 
+#: Under the heading of a report that failed with ``dry-run: true``.
+DRY_RUN_NOTE = (
+    "Dry run: these findings do not fail the job, so they do not block "
+    "the pull request yet."
+)
+
+
 def render_report(results: list[model.ScopeResult], detail: str = "full") -> str:
     """Render the Markdown report shared by the job summary and PR comment.
 
@@ -1171,7 +1178,11 @@ def render_report(results: list[model.ScopeResult], detail: str = "full") -> str
     warned = _warn_count(results)
     skipped = _skip_count(results)
 
-    if failed:
+    if failed and inputs.DRY_RUN_ENABLED:
+        # The job stays green, so a red "failed" would contradict the check
+        # beside it: the warning mark, and a line that says why.
+        status, verdict = "warn", "failed (dry run)"
+    elif failed:
         status, verdict = "fail", "failed"
     elif total and skipped == total:
         # Nothing ran, so there is no success to announce. Saying "passed"
@@ -1186,6 +1197,8 @@ def render_report(results: list[model.ScopeResult], detail: str = "full") -> str
     lines.append("")
     if status == "skip":
         lines.extend(["Nothing was validated.", ""])
+    if failed and inputs.DRY_RUN_ENABLED:
+        lines.extend([DRY_RUN_NOTE, ""])
     if results:
         lines.extend([_group_lines(results), ""])
     if skipped and _skip_reasons(results):
