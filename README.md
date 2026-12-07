@@ -343,6 +343,8 @@ fails when a contributor did not install the hook.
   <strong>FreeBSD</strong>&nbsp;&nbsp;
   <a href="https://github.com/junit-team"><img src="https://avatars.githubusercontent.com/junit-team?s=200&v=4" alt="JUnit" width="28"/></a>
   <strong>JUnit</strong>&nbsp;&nbsp;
+  <a href="https://github.com/OpenVisualCloud"><img src="https://avatars.githubusercontent.com/u/46843401?s=200&v=4" alt="Open Visual Cloud" width="28"/></a>
+  <strong>Open Visual Cloud</strong>&nbsp;&nbsp;
   <strong> and <a href="https://github.com/commit-check/commit-check-action/network/dependents">many more</a>.</strong>
 </p>
 
