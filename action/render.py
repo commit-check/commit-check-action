@@ -1156,7 +1156,9 @@ def _elsewhere(what: str) -> str:
 
 
 #: Under the heading of a report that failed with ``dry-run: true``.
-DRY_RUN_NOTE = "Dry run: these findings are reported, not enforced, so this step passes."
+DRY_RUN_NOTE = (
+    "Dry run: these findings are reported, not enforced, so this step passes."
+)
 
 
 def _md_text(text: str) -> str:
