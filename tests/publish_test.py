@@ -526,6 +526,11 @@ class TestAddPrCommentsFailures(unittest.TestCase):
                 publish._is_rate_limit(RuntimeError(), "API rate limit exceeded")
             )
             self.assertFalse(publish._is_rate_limit(RuntimeError(), "Forbidden"))
+            self.assertTrue(
+                publish._is_rate_limit(
+                    RuntimeError(), "You have triggered an abuse detection mechanism."
+                )
+            )
 
     def test_refused_cleanup_after_an_update_adds_no_note(self):
         # The report was edited in place; only deleting an old copy failed.

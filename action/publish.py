@@ -288,7 +288,10 @@ def _is_rate_limit(error: Exception, detail: str | None) -> bool:
         rate_limit_error = None
     if isinstance(rate_limit_error, type) and isinstance(error, rate_limit_error):
         return True
-    return "rate limit" in (detail or "").lower()
+    # GitHub's older wording for a secondary limit, which PyGithub does not
+    # always classify, names neither "rate limit" nor a permission.
+    text = (detail or "").lower()
+    return "rate limit" in text or "abuse detection" in text
 
 
 def _add_summary_note(title: str, body: str) -> None:
