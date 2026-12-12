@@ -1,6 +1,6 @@
 # Learn more: https://commit-check.com
 
-inherit_from = "github:commit-check/.github:commit-check.toml"
+inherit_from = "github:commit-check/.github:cchk.toml"
 
 [commit]
 # Exercises pr-body-ai-attribution in the self-test: under the default
@@ -8,5 +8,6 @@ inherit_from = "github:commit-check/.github:commit-check.toml"
 ai_attribution = "forbid"
 
 [branch]
-require_rebase_target = "origin/main"
+require_rebase_target = "main"
+# Branches opened by peter-evans/create-pull-request.
 allow_branch_names = ["create-pull-request/.+"]
