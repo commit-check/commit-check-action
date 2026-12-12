@@ -89,7 +89,7 @@ class TestRealCommitCheckBinary(unittest.TestCase):
     A message piped in here describes no commit, so the verdict must not
     depend on who committed last, on what the org config says this week, or
     on a contributor's ``CCHK_*`` variables -- and unpinned, it depended on
-    all three. It read this repo's ``commit-check.toml``, which inherits the
+    all three. It read this repo's ``cchk.toml``, which inherits the
     org config over the network, and on a runner with no git identity the
     CLI weighs ``ignore_authors`` against the author of ``HEAD`` instead. On
     a Dependabot PR that author is ``dependabot[bot]``, which the org config
