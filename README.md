@@ -326,7 +326,7 @@ fails when a contributor did not install the hook.
   <a href="https://github.com/TexasInstruments"><img src="https://avatars.githubusercontent.com/u/24322022?s=200&v=4" alt="Texas Instruments" width="28"/></a>
   <strong>Texas Instruments</strong>&nbsp;&nbsp;
   <a href="https://github.com/opencadc"><img src="https://avatars.githubusercontent.com/u/13909060?s=200&v=4" alt="OpenCADC" width="28"/></a>
-  <strong>OpenCADC</strong>&nbsp;&nbsp;
+  <strong>OpenCADC</strong><br>
   <a href="https://github.com/extrawest"><img src="https://avatars.githubusercontent.com/u/39154663?s=200&v=4" alt="Extrawest" width="28"/></a>
   <strong>Extrawest</strong>&nbsp;&nbsp;
   <a href="https://github.com/Chainlift"><img src="https://avatars.githubusercontent.com/u/204404276?s=200&v=4" alt="Chainlift" width="28"/></a>
@@ -338,13 +338,15 @@ fails when a contributor did not install the hook.
   <a href="https://github.com/collective"><img src="https://avatars.githubusercontent.com/u/362867?s=200&v=4" alt="Collective" width="28"/></a>
   <strong>Collective</strong>&nbsp;&nbsp;
   <a href="https://github.com/cpp-linter"><img src="https://avatars.githubusercontent.com/cpp-linter?s=200&v=4" alt="cpp-linter" width="28"/></a>
-  <strong>cpp-linter</strong>&nbsp;&nbsp;
+  <strong>cpp-linter</strong><br>
   <a href="https://github.com/freebsd"><img src="https://avatars.githubusercontent.com/freebsd?s=200&v=4" alt="FreeBSD" width="28"/></a>
   <strong>FreeBSD</strong>&nbsp;&nbsp;
   <a href="https://github.com/junit-team"><img src="https://avatars.githubusercontent.com/junit-team?s=200&v=4" alt="JUnit" width="28"/></a>
   <strong>JUnit</strong>&nbsp;&nbsp;
   <a href="https://github.com/OpenVisualCloud"><img src="https://avatars.githubusercontent.com/u/46843401?s=200&v=4" alt="Open Visual Cloud" width="28"/></a>
   <strong>Open Visual Cloud</strong>&nbsp;&nbsp;
+  <a href="https://github.com/cucumber"><img src="https://avatars.githubusercontent.com/u/320565?s=200&v=4" alt="Cucumber" width="28"/></a>
+  <strong>Cucumber</strong>&nbsp;&nbsp;
   <strong> and <a href="https://github.com/commit-check/commit-check-action/network/dependents">many more</a>.</strong>
 </p>
 
