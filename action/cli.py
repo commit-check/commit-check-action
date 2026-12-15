@@ -102,6 +102,15 @@ DECLARATION_RULE_IDS = frozenset({"CC501"})
 #: as they do in commit-check-ci: an issue reference and a minimum length.
 DESCRIPTION_RULE_IDS = frozenset({"CC502", "CC503"})
 
+#: Label of the scope that checks how much a pull request changes.
+SIZE_LABEL = "PR size"
+
+#: The pull request size rules: files (CC504) and lines (CC505) changed.
+SIZE_RULE_IDS = frozenset({"CC504", "CC505"})
+
+#: Why the size of a pull request went unchecked.
+SIZE_NOT_IN_CLONE = "the checkout lacks the pull request's base or head commit"
+
 
 def skip_when_no_ai_rule_ran(scope: model.ScopeResult) -> model.ScopeResult:
     """Report an AI-only scope that ran no rule as skipped, not passed.
@@ -279,8 +288,32 @@ def run_check_json(
             return result.returncode, None, out
         parts = [part for part in (out.strip(), err.strip()) if part]
         return result.returncode, None, "\n".join(parts)
-    _relay_cli_notices(err, config_notices(data))
+    _relay_cli_notices(err, config_notices(data) + unasked_flag_notices(data))
     return result.returncode, data, out
+
+
+#: Flags the Action passes on every pull request, whether or not the config
+#: sets anything for them: ``--pr-files`` asks whether a size cap is set.
+UNASKED_FLAGS = frozenset({"--pr-files"})
+
+
+def unasked_flag_notices(data: Any) -> list[str]:
+    """The CLI's notices about a flag nobody asked for, kept out of the log.
+
+    With no size cap set, ``--pr-files`` says it was "requested" with
+    nothing to check. The Action passed it, not the user, so in every pull
+    request's log that line would only puzzle the reader.
+    """
+    notices = data.get("notices") if isinstance(data, dict) else None
+    if not isinstance(notices, list):
+        return []
+    return [
+        str(notice["message"])
+        for notice in notices
+        if isinstance(notice, dict)
+        and notice.get("message")
+        and notice.get("setting") in UNASKED_FLAGS
+    ]
 
 
 def config_notices(data: Any) -> list[str]:
@@ -366,6 +399,61 @@ def run_description_check() -> list[model.ScopeResult]:
     # AI rules, it waits for pr-body-ai-attribution.
     scope.checks = [c for c in scope.checks if c.get("rule_id") in DESCRIPTION_RULE_IDS]
     return [scope] if scope.checks or scope.raw_text else []
+
+
+def skipped_size_scope(reason: str) -> model.ScopeResult:
+    """A scope recording that the pull request's size went unchecked.
+
+    Reported as ``skip``, never as a pass: nothing was counted.
+    """
+    return model.ScopeResult(
+        label=SIZE_LABEL,
+        checks=[
+            {
+                "rule_id": "",
+                "check": "pr_size",
+                "status": "skip",
+                "value": "",
+                "error": "",
+                "suggest": "",
+                "docs_url": "",
+                "reason": reason,
+            }
+        ],
+    )
+
+
+def run_size_check() -> list[model.ScopeResult]:
+    """Check how many files and lines the pull request changes (CC504, CC505).
+
+    Nothing turns it on but ``cchk.toml``: ``[pull_request]
+    max_changed_files``, ``max_changed_lines`` or their ``ai_`` caps, as in
+    commit-check-ci. The CLI counts from the merge base of the payload's base
+    and head commits, so the clone needs both and the history between them
+    (``fetch-depth: 0``). With no cap set the CLI runs nothing and no scope
+    is reported. The pull request's author goes along as git's author, so
+    ``commit.ignore_authors`` skips a bot's pull request.
+    """
+    login = context.get_pr_author_login()
+    env = {"GIT_AUTHOR_NAME": login} if login else None
+    base, head = context.get_pr_base_sha(), context.get_pr_head_sha()
+    if base and head and context._rev_resolves(base) and context._rev_resolves(head):
+        scope = check_scope(SIZE_LABEL, ["--pr-files", f"{base}...{head}"], env=env)
+        return [scope] if scope.checks or scope.raw_text else []
+    # Whether a cap is set at all, asked of an empty range: only the list of
+    # checks is read, never a verdict.
+    probe = check_scope(SIZE_LABEL, ["--pr-files", "HEAD...HEAD"], env=env)
+    if probe.raw_text:
+        # The CLI could not run, e.g. on a cchk.toml it cannot read: its
+        # error says more than a checkout warning would.
+        return [probe]
+    if not probe.checks:
+        return []
+    context.warn_shallow_checkout(
+        "The checkout lacks the pull request's base or head commit",
+        "its size was not checked",
+    )
+    return [skipped_size_scope(SIZE_NOT_IN_CLONE)]
 
 
 def run_pr_message_checks(pr_commits: list[model.Commit]) -> list[model.ScopeResult]:
@@ -589,7 +677,8 @@ def run_commit_check() -> tuple[int, list[model.ScopeResult]]:
       1. PR title (when ``pr-title: true`` and in a PR event)
       2. PR description (in a PR event, when ``pr-body-ai-attribution: true``
          or ``cchk.toml`` turns on CC502 or CC503; otherwise it is only read
-         for ``ai-label``, and no scope is reported)
+         for ``ai-label``, and no scope is reported), then the files and lines
+         it changes (when ``cchk.toml`` sets a cap for CC504 or CC505)
       3. Individual PR commit messages (when ``message: true`` and in a PR event;
          AI rules only with ``message-ai-attribution: true``)
       4. The files each PR commit changes (when ``files: true``; outside a PR,
@@ -611,9 +700,10 @@ def run_commit_check() -> tuple[int, list[model.ScopeResult]]:
             # (CC017), and its advice does not say to re-commit.
             results.append(check_scope("PR title", ["--pr-title"], input_text=pr_title))
 
-    # ---- 2. PR description ------------------------------------------------
+    # ---- 2. PR description and size ---------------------------------------
     if context.is_pr_event():
         results.extend(run_description_check())
+        results.extend(run_size_check())
 
     # ---- 3. Commit message checks -----------------------------------------
     pr_commits: list[model.Commit] | None = None

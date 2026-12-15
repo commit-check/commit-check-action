@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/github/v/release/commit-check/commit-check-action?labelColor=0b1620&color=2c9ccd&label=release)](https://github.com/commit-check/commit-check-action/releases)
 [![Used by](https://img.shields.io/static/v1?label=Used%20by&message=219&color=2c9ccd&logo=github&logoColor=white&labelColor=0b1620)](https://github.com/commit-check/commit-check-action/network/dependents)<!-- used by badge -->
 [![Marketplace](https://img.shields.io/badge/Marketplace-commit--check--action-2c9ccd?labelColor=0b1620&logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/commit-check-action)
-[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://github.com/commit-check/commit-check-action/blob/main/action.yml#L84-L94)
+[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://github.com/commit-check/commit-check-action/blob/main/action.yml#L115-L121)
 [![Coverage](https://img.shields.io/codecov/c/github/commit-check/commit-check-action?labelColor=0b1620&color=2c9ccd&label=coverage)](https://codecov.io/gh/commit-check/commit-check-action)
 
 [Docs](https://commit-check.com/guides/github-actions/) ·
@@ -79,7 +79,7 @@ runners need a few tools — see [Good to know](#good-to-know).
 | `branch` | `true` | Check the branch name against [Conventional Branch](https://conventionalbranch.org/) |
 | `author-name` | `false` | Check each commit's author name |
 | `author-email` | `false` | Check each commit's author email |
-| `files` | `false` | Check the files each commit changes against the `[files]` rules of `cchk.toml` (size, prohibited paths, path length). Needs `fetch-depth: 0`: a commit the clone holds without its parent is skipped |
+| `files` | `false` | Check the files each commit changes against the `[files]` rules of `cchk.toml` (size, prohibited paths, path length) and, when enabled, the `[agent]` rules. Needs `fetch-depth: 0`: a commit the clone holds without its parent is skipped |
 | `pr-title` | `false` | Check the pull request title, the one that matters for squash merges, against the message rules a one-line title can meet: every `message` rule except a body (CC011), a sign-off (CC012) and an AI author (CC017). Pull request events only |
 | `message-ai-attribution` | `false` | Check every commit against the AI rules of `cchk.toml` (`ai_attribution`) only, author included, without the format rules. Takes the place of `message` |
 | `pr-body-ai-attribution` | `false` | Check the pull request description against the AI rules of `cchk.toml` (`ai_attribution`, and the AI declaration boxes of `[pull_request] ai_declaration_checkboxes`), and the issue and length rules below. Pull request events only |
@@ -259,6 +259,18 @@ description_min_length = 50
 > # Name the issue this change is for, e.g. "Fixes #123"
 > # Say what the change does and why
 > ```
+
+A pull request can also be capped in size: the files (CC504) and the lines
+(CC505) it changes, with a smaller cap when an AI tool helped. These need no
+input either, only `fetch-depth: 0`, since both are counted from the merge
+base. Lock files such as `package-lock.json` and `uv.lock` add no lines.
+
+```toml
+[pull_request]
+max_changed_files = 100
+max_changed_lines = 800
+ai_max_changed_lines = 400
+```
 
 With `ai-label: true`, a pull request an AI tool wrote also gets the
 `ai-assisted` label.
