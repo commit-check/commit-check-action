@@ -108,6 +108,32 @@ class TestGetPrTitle(unittest.TestCase):
         os.unlink(event_path)
 
 
+class TestIsMerge(unittest.TestCase):
+    """Whether a commit the clone holds has more than one parent."""
+
+    def test_two_parents_make_a_merge(self):
+        result = MagicMock(returncode=0, stdout=f"{SHA_A} {SHA_B} {SHA_A}\n")
+        with patch("subprocess.run", return_value=result) as mock_run:
+            self.assertTrue(context._is_merge(SHA_A))
+        self.assertEqual(
+            mock_run.call_args[0][0], ["git", "rev-list", "--parents", "-n", "1", SHA_A]
+        )
+
+    def test_one_parent_is_no_merge(self):
+        result = MagicMock(returncode=0, stdout=f"{SHA_A} {SHA_B}\n")
+        with patch("subprocess.run", return_value=result):
+            self.assertFalse(context._is_merge(SHA_A))
+
+    def test_a_commit_the_clone_lacks_is_no_merge(self):
+        result = MagicMock(returncode=128, stdout="")
+        with patch("subprocess.run", return_value=result):
+            self.assertFalse(context._is_merge(SHA_A))
+
+    def test_missing_git_is_no_merge(self):
+        with patch("subprocess.run", side_effect=OSError("no git")):
+            self.assertFalse(context._is_merge(SHA_A))
+
+
 class TestLocalAuthor(unittest.TestCase):
     """The author of a commit the clone holds, read from git."""
 

@@ -459,12 +459,16 @@ def run_size_check() -> list[model.ScopeResult]:
 def run_pr_message_checks(pr_commits: list[model.Commit]) -> list[model.ScopeResult]:
     """Check each PR commit individually via commit-check --message.
 
-    The raw message is piped in, so every commit is read the same way
-    whether the clone holds it or only the API listed it. Its own author
-    goes with it as git's author variables, which is where the CLI reads the
-    author of a piped message: the AI author rule (CC017) and
-    ``ignore_authors`` then judge that commit's author, not whoever HEAD or
-    the runner's git config names.
+    A merge the clone holds is checked by ``--rev``: the CLI asks git for
+    its parents, so a merge with a reworded subject still fails
+    ``allow_merge_commits = false`` (CC006). Every other commit has its raw
+    message piped in, the text a commit-msg hook reads: git's own subject
+    (``%s``) joins a first paragraph that runs over several lines, where the
+    hook takes the first line, and a commit that passed the hook must pass
+    here too. Its own author goes with it as git's author variables, which
+    is where the CLI reads the author of a piped message: the AI author rule
+    (CC017) and ``ignore_authors`` then judge that commit's author, not
+    whoever HEAD or the runner's git config names.
     """
     results: list[model.ScopeResult] = []
     total = len(pr_commits)
@@ -477,7 +481,12 @@ def run_pr_message_checks(pr_commits: list[model.Commit]) -> list[model.ScopeRes
         if author:
             names = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL")
             env = {key: value for key, value in zip(names, author) if value} or None
-        if msg.strip():
+        if msg.strip() and sha and context._is_merge(sha):
+            # The commit itself, not its text: its parents make it a merge
+            # (CC006), which a reworded subject hides.
+            scope = check_scope(label, ["--message", "--rev", sha], sha=sha)
+            scope.text = msg
+        elif msg.strip():
             scope = check_scope(label, ["--message"], input_text=msg, sha=sha, env=env)
         else:
             scope = check_empty_message(label, sha, env)

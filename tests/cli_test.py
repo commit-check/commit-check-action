@@ -92,17 +92,38 @@ class TestCheckScope(unittest.TestCase):
 
 
 class TestRunPrMessageChecks(unittest.TestCase):
-    """Each commit's raw message is piped in, with that commit's own author."""
+    """A merge goes by --rev; any other commit is piped in, with its author."""
 
     def setUp(self):
         local = patch("action.context._local_author", return_value=None)
         self.local_author = local.start()
         self.addCleanup(local.stop)
+        merge = patch("action.context._is_merge", return_value=False)
+        self.is_merge = merge.start()
+        self.addCleanup(merge.stop)
         context.API_AUTHORS.clear()
         self.addCleanup(context.API_AUTHORS.clear)
 
-    def test_a_commit_in_the_clone_carries_its_own_author(self):
-        """The raw message is still piped, so it reads as before (no --rev)."""
+    def test_a_merge_in_the_clone_is_checked_by_rev(self):
+        """git gives the CLI its parents, so a merge with a reworded subject
+        still counts as a merge (CC006)."""
+        self.is_merge.return_value = True
+        self.local_author.return_value = ("Renovate Bot", "bot@renovateapp.com")
+        mock_result = MagicMock(returncode=0, stdout=json_output(make_check("message")))
+        with patch("subprocess.run", return_value=mock_result) as mock_run:
+            scopes = cli.run_pr_message_checks([(SHA_A, "fix: something")])
+        self.assertEqual(scopes[0].status, "pass")
+        self.assertEqual(scopes[0].sha, SHA_A)
+        self.assertEqual(scopes[0].text, "fix: something")
+        self.assertEqual(
+            mock_run.call_args[0][0],
+            ["commit-check", "--format", "json", "--message", "--rev", SHA_A],
+        )
+        self.assertIsNone(mock_run.call_args[1]["input"])
+        self.assertIsNone(mock_run.call_args[1]["env"])
+
+    def test_a_piped_commit_carries_its_own_author(self):
+        """Not a merge: its raw message is piped, read as the hook reads it."""
         self.local_author.return_value = ("Renovate Bot", "bot@renovateapp.com")
         mock_result = MagicMock(returncode=0, stdout=json_output(make_check("message")))
         with patch("subprocess.run", return_value=mock_result) as mock_run:
