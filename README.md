@@ -125,13 +125,9 @@ Pick `ai_attribution` by what your policy allows in a commit message:
 
 | Your policy | `ai_attribution` |
 |---|---|
-| AI may help, but never as the commit's author or co-author; contributors say so with `Assisted-by:` | `disclose` |
+| AI may help, but never as the commit's author, co-author or sign-off; contributors say so with `Assisted-by:` | `disclose` |
 | No AI credit in a commit, `Assisted-by: <tool>` included (`Assisted-by: none` passes) | `forbid` |
 | Every commit says whether AI helped, `Assisted-by: none` when it did not (merge, revert and fixup commits git wrote are exempt) | `require` |
-
-Under `forbid` an `Assisted-by: <tool>` line fails too, so if your policy asks
-contributors to disclose AI use, say where in your contributing guide, for
-example the pull request description.
 
 ## What it looks like
 
@@ -427,7 +423,9 @@ On a `merge_group` run the action checks the commit the queue built and its
 `gh-readonly-queue/...` branch, which always passes the branch rule. With the
 queue's merge method set to merge commits, that commit is a merge commit, which
 `allow_merge_commits = false` rejects: use squash or rebase in the queue with
-that setting. `config-source: base` applies to pull request runs only: a
+that setting. With squash, the commit's subject is usually the pull request
+title: set `pr-title: true` so the pull request run catches a bad title first.
+`config-source: base` applies to pull request runs only: a
 `merge_group` run reads the config in the commit the queue built, so a config
 change in the pull request already applies there.
 
