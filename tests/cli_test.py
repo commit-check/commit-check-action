@@ -92,22 +92,22 @@ class TestCheckScope(unittest.TestCase):
 
 
 class TestRunPrMessageChecks(unittest.TestCase):
-    """A commit the clone lacks is piped in, with that commit's own author."""
+    """A merge goes by --rev; any other commit is piped in, with its author."""
 
     def setUp(self):
         local = patch("action.context._local_author", return_value=None)
         self.local_author = local.start()
         self.addCleanup(local.stop)
-        resolves = patch("action.context._rev_resolves", return_value=False)
-        self.rev_resolves = resolves.start()
-        self.addCleanup(resolves.stop)
+        merge = patch("action.context._is_merge", return_value=False)
+        self.is_merge = merge.start()
+        self.addCleanup(merge.stop)
         context.API_AUTHORS.clear()
         self.addCleanup(context.API_AUTHORS.clear)
 
-    def test_a_commit_in_the_clone_is_checked_by_rev(self):
-        """git gives the CLI its message, its author and its parents, so a
-        merge with a reworded subject still counts as a merge (CC006)."""
-        self.rev_resolves.return_value = True
+    def test_a_merge_in_the_clone_is_checked_by_rev(self):
+        """git gives the CLI its parents, so a merge with a reworded subject
+        still counts as a merge (CC006)."""
+        self.is_merge.return_value = True
         self.local_author.return_value = ("Renovate Bot", "bot@renovateapp.com")
         mock_result = MagicMock(returncode=0, stdout=json_output(make_check("message")))
         with patch("subprocess.run", return_value=mock_result) as mock_run:
@@ -123,7 +123,7 @@ class TestRunPrMessageChecks(unittest.TestCase):
         self.assertIsNone(mock_run.call_args[1]["env"])
 
     def test_a_piped_commit_carries_its_own_author(self):
-        """The clone cannot give --rev the commit: its raw message is piped."""
+        """Not a merge: its raw message is piped, read as the hook reads it."""
         self.local_author.return_value = ("Renovate Bot", "bot@renovateapp.com")
         mock_result = MagicMock(returncode=0, stdout=json_output(make_check("message")))
         with patch("subprocess.run", return_value=mock_result) as mock_run:

@@ -107,6 +107,24 @@ def _rev_resolves(rev: str) -> bool:
     return result.returncode == 0
 
 
+def _is_merge(sha: str) -> bool:
+    """Whether the clone holds ``sha`` as a commit with more than one parent.
+
+    A commit whose parents a shallow clone did not fetch lists none, so it
+    reads as no merge, as the CLI reads it too.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "rev-list", "--parents", "-n", "1", sha],
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0 and len(result.stdout.split()) > 2
+
+
 def _local_author(sha: str) -> tuple[str, str] | None:
     """Author (name, email) of a commit the clone holds, or ``None``."""
     try:
