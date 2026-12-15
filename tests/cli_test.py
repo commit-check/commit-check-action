@@ -1034,6 +1034,48 @@ class TestRunSizeCheck(unittest.TestCase):
         self.assertEqual(scopes, [])
         warn.assert_not_called()
 
+    def test_with_no_cap_the_log_does_not_say_pr_files_was_requested(self):
+        notice = (
+            "--pr-files requested but none of max_changed_files, "
+            "ai_max_changed_files, max_changed_lines and ai_max_changed_lines "
+            "is set in [pull_request]"
+        )
+        mock_result = MagicMock(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "status": "skip",
+                    "checks": [],
+                    "notices": [{"setting": "--pr-files", "message": notice}],
+                }
+            ),
+            stderr=f"\u2298 {notice}\n",
+        )
+        cli._RELAYED_NOTICES.clear()
+        self.addCleanup(cli._RELAYED_NOTICES.clear)
+        fake_err = io.StringIO()
+        with (
+            patch("subprocess.run", return_value=mock_result),
+            patch.object(sys, "stderr", fake_err),
+        ):
+            self.assertEqual(cli.run_size_check(), [])
+        self.assertEqual(fake_err.getvalue(), "")
+
+    def test_a_config_error_is_reported_not_hidden_by_a_shallow_clone(self):
+        self.rev_resolves.return_value = False
+        bad = MagicMock(
+            returncode=2, stdout="", stderr="Error: cchk.toml: Invalid value\n"
+        )
+        with (
+            patch("subprocess.run", return_value=bad),
+            patch("action.context.warn_shallow_checkout") as warn,
+            patch.object(sys, "stderr", io.StringIO()),
+        ):
+            [scope] = cli.run_size_check()
+        self.assertEqual(scope.status, "fail")
+        self.assertIn("Invalid value", scope.raw_text)
+        warn.assert_not_called()
+
     def test_the_report_names_both_counts(self):
         scope = model.ScopeResult(
             label=cli.SIZE_LABEL,

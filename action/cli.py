@@ -288,8 +288,32 @@ def run_check_json(
             return result.returncode, None, out
         parts = [part for part in (out.strip(), err.strip()) if part]
         return result.returncode, None, "\n".join(parts)
-    _relay_cli_notices(err, config_notices(data))
+    _relay_cli_notices(err, config_notices(data) + unasked_flag_notices(data))
     return result.returncode, data, out
+
+
+#: Flags the Action passes on every pull request, whether or not the config
+#: sets anything for them: ``--pr-files`` asks whether a size cap is set.
+UNASKED_FLAGS = frozenset({"--pr-files"})
+
+
+def unasked_flag_notices(data: Any) -> list[str]:
+    """The CLI's notices about a flag nobody asked for, kept out of the log.
+
+    With no size cap set, ``--pr-files`` says it was "requested" with
+    nothing to check. The Action passed it, not the user, so in every pull
+    request's log that line would only puzzle the reader.
+    """
+    notices = data.get("notices") if isinstance(data, dict) else None
+    if not isinstance(notices, list):
+        return []
+    return [
+        str(notice["message"])
+        for notice in notices
+        if isinstance(notice, dict)
+        and notice.get("message")
+        and notice.get("setting") in UNASKED_FLAGS
+    ]
 
 
 def config_notices(data: Any) -> list[str]:
@@ -419,7 +443,11 @@ def run_size_check() -> list[model.ScopeResult]:
     # Whether a cap is set at all, asked of an empty range: only the list of
     # checks is read, never a verdict.
     probe = check_scope(SIZE_LABEL, ["--pr-files", "HEAD...HEAD"], env=env)
-    if not (probe.checks or probe.raw_text):
+    if probe.raw_text:
+        # The CLI could not run, e.g. on a cchk.toml it cannot read: its
+        # error says more than a checkout warning would.
+        return [probe]
+    if not probe.checks:
         return []
     context.warn_shallow_checkout(
         "The checkout lacks the pull request's base or head commit",
