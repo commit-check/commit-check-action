@@ -27,3 +27,18 @@ def _no_description_check(request, monkeypatch):
     from action import cli
 
     monkeypatch.setattr(cli, "run_description_check", list)
+
+
+@pytest.fixture(autouse=True)
+def _no_size_check(request, monkeypatch):
+    """Leave the pull request size out of runs that test something else.
+
+    Like the description, a pull request run asks the CLI whether the config
+    sets a size cap (CC504, CC505); a test class that checks the size sets
+    ``checks_the_size = True``.
+    """
+    if getattr(request.cls, "checks_the_size", False):
+        return
+    from action import cli
+
+    monkeypatch.setattr(cli, "run_size_check", list)

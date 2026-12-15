@@ -972,6 +972,80 @@ class TestRunCommitCheckPrBody(unittest.TestCase):
         self.assertIsNone(mock_scope.call_args.kwargs["env"])
 
 
+class TestRunSizeCheck(unittest.TestCase):
+    """CC504 and CC505: the files and lines a pull request changes."""
+
+    checks_the_size = True
+
+    def setUp(self):
+        for name, value in (
+            ("get_pr_base_sha", SHA_A),
+            ("get_pr_head_sha", SHA_B),
+            ("get_pr_author_login", "jane"),
+        ):
+            patcher = patch(f"action.context.{name}", return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        resolves = patch("action.context._rev_resolves", return_value=True)
+        self.rev_resolves = resolves.start()
+        self.addCleanup(resolves.stop)
+
+    def _run(self, *checks, stdout=None):
+        mock_result = MagicMock(
+            returncode=1 if any(c["status"] == "fail" for c in checks) else 0,
+            stdout=stdout if stdout is not None else json_output(*checks),
+            stderr="",
+        )
+        with patch("subprocess.run", return_value=mock_result) as mock_run:
+            return cli.run_size_check(), mock_run
+
+    def test_counts_from_the_merge_base_of_base_and_head(self):
+        check = make_check(
+            "max_changed_lines", status="fail", rule_id="CC505", value="643 lines"
+        )
+        [scope], mock_run = self._run(check)
+        self.assertEqual(scope.label, cli.SIZE_LABEL)
+        self.assertEqual(scope.status, "fail")
+        self.assertEqual(
+            mock_run.call_args[0][0],
+            ["commit-check", "--format", "json", "--pr-files", f"{SHA_A}...{SHA_B}"],
+        )
+        # ignore_authors reads the pull request's author.
+        self.assertEqual(mock_run.call_args[1]["env"]["GIT_AUTHOR_NAME"], "jane")
+
+    def test_no_cap_set_reports_nothing(self):
+        scopes, _ = self._run(stdout=json.dumps({"status": "skip", "checks": []}))
+        self.assertEqual(scopes, [])
+
+    def test_a_shallow_clone_skips_with_the_reason_when_a_cap_is_set(self):
+        self.rev_resolves.return_value = False
+        check = make_check("max_changed_files", rule_id="CC504", value="0 files")
+        with patch("action.context.warn_shallow_checkout") as warn:
+            [scope], mock_run = self._run(check)
+        self.assertEqual(mock_run.call_args[0][0][-2:], ["--pr-files", "HEAD...HEAD"])
+        self.assertEqual(scope.status, "skip")
+        self.assertEqual(scope.checks[0]["reason"], cli.SIZE_NOT_IN_CLONE)
+        warn.assert_called_once()
+
+    def test_a_shallow_clone_without_a_cap_reports_nothing(self):
+        self.rev_resolves.return_value = False
+        with patch("action.context.warn_shallow_checkout") as warn:
+            scopes, _ = self._run(stdout=json.dumps({"status": "skip", "checks": []}))
+        self.assertEqual(scopes, [])
+        warn.assert_not_called()
+
+    def test_the_report_names_both_counts(self):
+        scope = model.ScopeResult(
+            label=cli.SIZE_LABEL,
+            checks=[
+                make_check("max_changed_files", rule_id="CC504", value="42 files"),
+                make_check("max_changed_lines", rule_id="CC505", value="643 lines"),
+            ],
+        )
+        self.assertEqual(render._first_value(scope), "42 files, 643 lines")
+        self.assertEqual(render._scope_group(cli.SIZE_LABEL), "Pull request")
+
+
 class TestDescriptionLineChanges(unittest.TestCase):
     checks_the_description = True
 

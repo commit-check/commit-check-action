@@ -260,6 +260,18 @@ description_min_length = 50
 > # Say what the change does and why
 > ```
 
+A pull request can also be capped in size: the files (CC504) and the lines
+(CC505) it changes, with a smaller cap when an AI tool helped. These need no
+input either, only `fetch-depth: 0`, since both are counted from the merge
+base. Lock files such as `package-lock.json` and `uv.lock` add no lines.
+
+```toml
+[pull_request]
+max_changed_files = 100
+max_changed_lines = 800
+ai_max_changed_lines = 400
+```
+
 With `ai-label: true`, a pull request an AI tool wrote also gets the
 `ai-assisted` label.
 

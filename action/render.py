@@ -235,7 +235,7 @@ def _found(check: dict[str, str]) -> str:
 
 def _scope_group(label: str) -> str:
     """Group name for a scope label, used to fold the step log output."""
-    if label in ("PR title", "PR description"):
+    if label in ("PR title", "PR description", cli.SIZE_LABEL):
         return "Pull request"
     if label.startswith("Commit"):
         return "Commits"
@@ -296,6 +296,9 @@ def _first_value(scope: model.ScopeResult) -> str:
     """
     if scope.label == "PR description":
         return ""
+    if scope.label == cli.SIZE_LABEL:
+        # What each cap counted, files then lines: "42 files, 643 lines".
+        return ", ".join(_found(check) for check in scope.checks if _found(check))
     if scope.label == cli.FILES_LABEL:
         # Each file rule names its own finding, a path and what is wrong
         # with it. The first finding stands for the scope; with none, the
