@@ -371,9 +371,11 @@ def run_description_check() -> list[model.ScopeResult]:
 def run_pr_message_checks(pr_commits: list[model.Commit]) -> list[model.ScopeResult]:
     """Check each PR commit individually via commit-check --message.
 
-    The raw message is piped in, so every commit is read the same way
-    whether the clone holds it or only the API listed it. Its own author
-    goes with it as git's author variables, which is where the CLI reads the
+    A commit the clone holds is checked by ``--rev``: the CLI reads its
+    message and recorded author from git, and its parents, so a merge with
+    a reworded subject still fails ``allow_merge_commits = false`` (CC006).
+    One only the API listed has its raw message piped in, with its own
+    author as git's author variables, which is where the CLI reads the
     author of a piped message: the AI author rule (CC017) and
     ``ignore_authors`` then judge that commit's author, not whoever HEAD or
     the runner's git config names.
@@ -389,7 +391,12 @@ def run_pr_message_checks(pr_commits: list[model.Commit]) -> list[model.ScopeRes
         if author:
             names = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL")
             env = {key: value for key, value in zip(names, author) if value} or None
-        if msg.strip():
+        if msg.strip() and sha and context._rev_resolves(sha):
+            # The commit itself, not its text: git then says whether it is a
+            # merge by its parents (CC006), which a reworded subject hides.
+            scope = check_scope(label, ["--message", "--rev", sha], sha=sha)
+            scope.text = msg
+        elif msg.strip():
             scope = check_scope(label, ["--message"], input_text=msg, sha=sha, env=env)
         else:
             scope = check_empty_message(label, sha, env)
