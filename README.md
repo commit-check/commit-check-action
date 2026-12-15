@@ -113,11 +113,25 @@ Priority: inputs > environment variables > config file > defaults. A rule
 listed under the config's top-level `warn` is reported in full but never fails
 the run. Every key: [configuration reference](https://commit-check.com/configuration/).
 
-With `config-source: base`, a pull request is checked against the config on its
+To keep a pull request from loosening the rules it is checked against, use
+`config-source: base` rather than copying the config into `CCHK_*` variables.
+With it, a pull request is checked against the config on its
 base branch, as CODEOWNERS is: a config change takes effect once it merges. If
 the base branch cannot be read, the step fails rather than fall back to the pull
 request's config. Under `pull_request` the workflow file itself comes from the
 pull request, so protect `.github/` with a CODEOWNERS review as well.
+
+Pick `ai_attribution` by what your policy allows in a commit message:
+
+| Your policy | `ai_attribution` |
+|---|---|
+| AI may help, but never as the commit's author or co-author; contributors say so with `Assisted-by:` | `disclose` |
+| No AI line of any kind in a commit, `Assisted-by:` included | `forbid` |
+| Every commit says whether AI helped, `Assisted-by: none` when it did not | `require` |
+
+Under `forbid` an `Assisted-by:` line fails too, so if your policy asks
+contributors to disclose AI use, say where in your contributing guide, for
+example the pull request description.
 
 ## What it looks like
 
@@ -391,6 +405,29 @@ a read-only token by default. The `pull-requests: write` grant in the
 [usage example](#usage) is honoured for them; without it the action logs a
 `::warning::` on the 403 and leaves the report in the job summary. Adding
 `dependabot[bot]` to `ignore_authors` skips those pull requests altogether.
+
+</details>
+
+<details>
+<summary><b>Merge queue</b></summary>
+
+If the check is required and the repository uses a merge queue, add
+`merge_group:` to `on:`. The queue waits for every required check on the commit
+it builds, and a workflow that runs only on `pull_request` never reports one,
+so each entry times out.
+
+```yaml
+on:
+  pull_request:
+    branches: 'main'
+  merge_group:
+```
+
+On a `merge_group` run the action checks the commit the queue built and its
+`gh-readonly-queue/...` branch, which always passes the branch rule. With the
+queue's merge method set to merge commits, that commit is a merge commit, which
+`allow_merge_commits = false` rejects: use squash or rebase in the queue with
+that setting.
 
 </details>
 
