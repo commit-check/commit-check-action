@@ -22,7 +22,7 @@ inputs:
     required: false
     default: false
   files:
-    description: check the files each commit changes against the [files] rules in cchk.toml (size, prohibited paths, path length); needs fetch-depth 0
+    description: check the files each commit changes against the [files] rules in cchk.toml (size, prohibited paths, path length) and, when enabled, the [agent] rules; needs fetch-depth 0
     required: false
     default: false
   dry-run:
