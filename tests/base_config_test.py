@@ -466,4 +466,4 @@ class TestConfigSource(unittest.TestCase):
             ),
         )
         self.assertIn("        CONFIG_SOURCE: ${{ inputs.config-source }}\n", action)
-        self.assertIn("| `config-source`<br>default `head` |", readme)
+        self.assertIn("- **`config-source`** · default `head`", readme)
