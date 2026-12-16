@@ -23,118 +23,7 @@
 
 The GitHub Action for [Commit Check](https://github.com/commit-check/commit-check),
 commit policy as code for teams and AI agents. It checks every commit of a pull
-request — message, branch, author, and optionally the PR title and the AI
-attribution in its description — against your `cchk.toml`, and reports the
-result in the job summary, as annotations on the run and, if you want, as a PR
-comment. It can also label the pull requests that AI tools wrote.
-
-## Usage
-
-Add a workflow, e.g. `.github/workflows/commit-check.yml`:
-
-```yaml
-name: Commit Check
-
-on:
-  pull_request:
-    branches: 'main'
-
-jobs:
-  commit-check:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write  # needed for pr-comments
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Recommended: the action then reads the PR's commits from the clone.
-          # With the default fetch-depth: 1 it asks the GitHub API instead.
-          fetch-depth: 0
-      - uses: commit-check/commit-check-action@v2
-        with:
-          message: true
-          branch: true
-          pr-title: true
-          job-summary: true
-          pr-comments: true
-```
-
-> [!NOTE]
-> `fetch-depth: 0` is recommended, not required. A shallow clone holds only
-> GitHub's merge commit, so the action lists the pull request's commits
-> through the API — up to 250, with `pull-requests: read` — and fetches the
-> head commit for the author checks. If the commits cannot be listed, it warns
-> and checks HEAD alone; if the head commit cannot be fetched, it warns and
-> skips the author checks.
-
-Runs on `ubuntu-latest`, `macos-latest` and `windows-latest`. Self-hosted
-runners need a few tools — see [Good to know](#good-to-know).
-
-## Inputs
-
-| Input | Default | What it does |
-|---|---|---|
-| `message` | `true` | Check every commit message against [Conventional Commits](https://www.conventionalcommits.org/) |
-| `branch` | `true` | Check the branch name against [Conventional Branch](https://conventionalbranch.org/) |
-| `author-name` | `false` | Check each commit's author name |
-| `author-email` | `false` | Check each commit's author email |
-| `files` | `false` | Check the files each commit changes against the `[files]` rules of `cchk.toml` (size, prohibited paths, path length) and, when enabled, the `[agent]` rules. Needs `fetch-depth: 0`: a commit the clone holds without its parent is skipped |
-| `pr-title` | `false` | Check the pull request title, the one that matters for squash merges, against the message rules a one-line title can meet: every `message` rule except a body (CC011), a sign-off (CC012) and an AI author (CC017). Pull request events only |
-| `message-ai-attribution` | `false` | Check every commit against the AI rules of `cchk.toml` (`ai_attribution`) only, author included, without the format rules. Takes the place of `message` |
-| `pr-body-ai-attribution` | `false` | Check the pull request description against the AI rules of `cchk.toml` (`ai_attribution`, and the AI declaration boxes of `[pull_request] ai_declaration_checkboxes`), and the issue and length rules below. Pull request events only |
-| `ai-label` | `false` | Label the pull request when an AI tool wrote any of it (a commit, the description, or an agent's app that opened it): `true` for `ai-assisted`, or the label's name. Labels are only added, never removed. Needs `pull-requests: write`; skipped on fork pull requests under `pull_request` |
-| `pr-comments` | `false` | Post the report as a pull request comment, edited in place on later runs. Needs `pull-requests: write`; skipped on fork pull requests |
-| `job-summary` | `true` | Write the report to the job summary |
-| `dry-run` | `false` | Report failures as warnings and always exit 0 |
-| `config-source` | `head` | Where a pull request run reads the config: `head`, the checked-out files, or `base`, the base branch, so a pull request cannot loosen the rules it is checked against. See [Configuration](#configuration) |
-
-> [!TIP]
-> `pull_request` does not fire when a title or description is edited. With
-> `pr-title`, `pr-body-ai-attribution` or a description rule, add `types: [opened, synchronize, reopened, edited]`
-> to re-check an edited pull request.
-
-## Configuration
-
-The action reads the repository's `cchk.toml` or `commit-check.toml` — the same
-file the CLI and the pre-commit hook use. Any setting can also come from a
-`CCHK_*` environment variable, no config file needed:
-
-```yaml
-- uses: commit-check/commit-check-action@v2
-  env:
-    CCHK_SUBJECT_CAPITALIZED: "true"
-    CCHK_REQUIRE_SIGNED_OFF_BY: "true"
-    CCHK_AI_ATTRIBUTION: "forbid"
-    CCHK_ALLOW_COMMIT_TYPES: "feat,fix,docs,chore"
-```
-
-Priority: inputs > environment variables > config file > defaults. A rule
-listed under the config's top-level `warn` is reported in full but never fails
-the run. Every key: [configuration reference](https://commit-check.com/configuration/).
-
-To keep a pull request from loosening the rules it is checked against, use
-`config-source: base` rather than copying the config into `CCHK_*` variables.
-With it, a pull request is checked against the config on its
-base branch, as CODEOWNERS is: a config change takes effect once it merges. If
-the base branch cannot be read, the step fails rather than fall back to the pull
-request's config. Under `pull_request` the workflow file itself comes from the
-pull request, so protect `.github/` with a CODEOWNERS review as well.
-
-Pick `ai_attribution` by what your policy allows in a commit message:
-
-| Your policy | `ai_attribution` |
-|---|---|
-| AI may help, but never as the commit's author, co-author or sign-off; contributors say so with `Assisted-by:` | `disclose` |
-| No AI credit in a commit, `Assisted-by: <tool>` included (`Assisted-by: none` passes) | `forbid` |
-| Every commit says whether AI helped, `Assisted-by: none` when it did not (merge, revert and fixup commits git wrote are exempt) | `require` |
-
-## What it looks like
-
-A failing run says so in its heading, gives each group one line, and shows what
-failed as a diff: red is what was found, green is what to write instead. Each
-commit and rule is linked under it, and two folds hold the rest: how to fix it
-(a prompt for an AI coding agent, and the git commands) and the full list.
+request against your `cchk.toml` and shows the author exactly what to change:
 
 > <img alt="✖" width="24" height="24" align="top" src="https://raw.githubusercontent.com/commit-check/.github/main/branding/status/failed.png"> **Commit Check failed**
 >
@@ -208,7 +97,189 @@ commit and rule is linked under it, and two folds hold the rest: how to fix it
 >
 > <sub>Checked by [Commit Check](https://commit-check.com) &lt;version&gt; · [Rules](https://commit-check.com/rules/) · [Check before you push](https://commit-check.com/guides/integrations/#as-a-pre-commit-hook)</sub>
 
-The rest follow the same layout:
+- **Every commit of the pull request:** message, branch and author, plus the pull request's title, description and size.
+- **Shows the fix:** a diff of what to write instead, the git commands, and a prompt for an AI coding agent.
+- **Reports where reviewers look:** the job summary, annotations on the run and, if you want, one pull request comment edited in place.
+- **AI-aware:** forbid AI credit or require a disclosure, cap the size of AI-assisted pull requests, and label the ones AI tools wrote.
+
+## Used by
+
+<p align="center">
+  <a href="https://github.com/apache"><img src="https://avatars.githubusercontent.com/u/47359?s=200&v=4" alt="Apache" width="28"/></a>
+  <strong>Apache</strong>&nbsp;&nbsp;
+  <a href="https://github.com/discovery-unicamp"><img src="https://avatars.githubusercontent.com/u/112810766?s=200&v=4" alt="discovery-unicamp" width="28"/></a>
+  <strong>discovery-unicamp</strong>&nbsp;&nbsp;
+  <a href="https://github.com/TexasInstruments"><img src="https://avatars.githubusercontent.com/u/24322022?s=200&v=4" alt="Texas Instruments" width="28"/></a>
+  <strong>Texas Instruments</strong>&nbsp;&nbsp;
+  <a href="https://github.com/opencadc"><img src="https://avatars.githubusercontent.com/u/13909060?s=200&v=4" alt="OpenCADC" width="28"/></a>
+  <strong>OpenCADC</strong><br>
+  <a href="https://github.com/extrawest"><img src="https://avatars.githubusercontent.com/u/39154663?s=200&v=4" alt="Extrawest" width="28"/></a>
+  <strong>Extrawest</strong>&nbsp;&nbsp;
+  <a href="https://github.com/Chainlift"><img src="https://avatars.githubusercontent.com/u/204404276?s=200&v=4" alt="Chainlift" width="28"/></a>
+  <strong>Chainlift</strong>&nbsp;&nbsp;
+  <a href="https://github.com/mila-iqia"><img src="https://avatars.githubusercontent.com/u/11724251?s=200&v=4" alt="Mila" width="28"/></a>
+  <strong>Mila</strong>&nbsp;&nbsp;
+  <a href="https://github.com/RLinf/RLinf"><img src="https://avatars.githubusercontent.com/u/226440105?s=200&v=4" alt="RLinf" width="28"/></a>
+  <strong>RLinf</strong>&nbsp;&nbsp;
+  <a href="https://github.com/collective"><img src="https://avatars.githubusercontent.com/u/362867?s=200&v=4" alt="Collective" width="28"/></a>
+  <strong>Collective</strong>&nbsp;&nbsp;
+  <a href="https://github.com/cpp-linter"><img src="https://avatars.githubusercontent.com/cpp-linter?s=200&v=4" alt="cpp-linter" width="28"/></a>
+  <strong>cpp-linter</strong><br>
+  <a href="https://github.com/freebsd"><img src="https://avatars.githubusercontent.com/freebsd?s=200&v=4" alt="FreeBSD" width="28"/></a>
+  <strong>FreeBSD</strong>&nbsp;&nbsp;
+  <a href="https://github.com/junit-team"><img src="https://avatars.githubusercontent.com/junit-team?s=200&v=4" alt="JUnit" width="28"/></a>
+  <strong>JUnit</strong>&nbsp;&nbsp;
+  <a href="https://github.com/OpenVisualCloud"><img src="https://avatars.githubusercontent.com/u/46843401?s=200&v=4" alt="Open Visual Cloud" width="28"/></a>
+  <strong>Open Visual Cloud</strong>&nbsp;&nbsp;
+  <a href="https://github.com/cucumber"><img src="https://avatars.githubusercontent.com/u/320565?s=200&v=4" alt="Cucumber" width="28"/></a>
+  <strong>Cucumber</strong>&nbsp;&nbsp;
+  <strong> and <a href="https://github.com/commit-check/commit-check-action/network/dependents">many more</a>.</strong>
+</p>
+
+## Usage
+
+Add a workflow, e.g. `.github/workflows/commit-check.yml`:
+
+```yaml
+name: Commit Check
+
+on:
+  pull_request:
+    branches: 'main'
+
+jobs:
+  commit-check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write  # needed for pr-comments
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # recommended: read the PR's commits from the clone
+      - uses: commit-check/commit-check-action@v2
+        with:
+          message: true
+          branch: true
+          pr-title: true
+          job-summary: true
+          pr-comments: true
+```
+
+Runs on `ubuntu-latest`, `macos-latest` and `windows-latest`. Shallow clones
+and self-hosted runners: see [Good to know](#good-to-know).
+
+## Inputs
+
+**What to check**
+
+| Input | What it does |
+|---|---|
+| `message`<br>default `true` | Every commit message, against [Conventional Commits](https://www.conventionalcommits.org/) |
+| `branch`<br>default `true` | The branch name, against [Conventional Branch](https://conventionalbranch.org/) |
+| `author-name`<br>`author-email` | Each commit's author name and email |
+| `files` | The files each commit changes, against the `[files]` rules (size, prohibited paths, path length) and, when enabled, the `[agent]` rules. Needs `fetch-depth: 0` |
+| `pr-title` | The pull request title, the one a squash merge keeps, against the message rules a one-line title can meet |
+| `pr-body-ai-attribution` | The pull request description: the AI rules, the AI declaration boxes, and the [issue and length rules](#pull-request-checks) |
+| `message-ai-attribution` | Only the AI rules (`ai_attribution`) on every commit, author included. Takes the place of `message` |
+
+**How to report**
+
+| Input | What it does |
+|---|---|
+| `job-summary`<br>default `true` | Write the report to the job summary |
+| `pr-comments` | Post the report as a pull request comment, edited in place on later runs. Needs `pull-requests: write` |
+| `ai-label` | Label the pull request when an AI tool wrote any of it: `true` for `ai-assisted`, or the label's name. Labels are only added, never removed. Needs `pull-requests: write` |
+| `dry-run` | Report failures as warnings and always exit 0 |
+| `config-source`<br>default `head` | Where a pull request run reads the config: `head`, the checked-out files, or `base`, the base branch, so a pull request cannot loosen its own rules. See [Configuration](#configuration) |
+
+Inputs not marked default to `false`. `pr-title` and `pr-body-ai-attribution`
+run on pull request events only; fork pull requests under `pull_request` skip
+`pr-comments` and `ai-label` (see [Good to know](#good-to-know)).
+
+> [!TIP]
+> `pull_request` does not fire when a title or description is edited. With
+> `pr-title`, `pr-body-ai-attribution` or a description rule, add `types: [opened, synchronize, reopened, edited]`
+> to re-check an edited pull request.
+
+## Configuration
+
+The action reads the repository's `cchk.toml` or `commit-check.toml` — the same
+file the CLI and the pre-commit hook use. Any setting can also come from a
+`CCHK_*` environment variable, no config file needed:
+
+```yaml
+- uses: commit-check/commit-check-action@v2
+  env:
+    CCHK_SUBJECT_CAPITALIZED: "true"
+    CCHK_REQUIRE_SIGNED_OFF_BY: "true"
+    CCHK_AI_ATTRIBUTION: "forbid"
+    CCHK_ALLOW_COMMIT_TYPES: "feat,fix,docs,chore"
+```
+
+Priority: inputs > environment variables > config file > defaults. A rule
+listed under the config's top-level `warn` is reported in full but never fails
+the run. Every key: [configuration reference](https://commit-check.com/configuration/).
+
+To keep a pull request from loosening the rules it is checked against, use
+`config-source: base` rather than copying the config into `CCHK_*` variables.
+With it, a pull request is checked against the config on its
+base branch, as CODEOWNERS is: a config change takes effect once it merges. If
+the base branch cannot be read, the step fails rather than fall back to the pull
+request's config. Under `pull_request` the workflow file itself comes from the
+pull request, so protect `.github/` with a CODEOWNERS review as well.
+
+Pick `ai_attribution` by what your policy allows in a commit message:
+
+| Your policy | `ai_attribution` |
+|---|---|
+| AI may help, but never as the commit's author, co-author or sign-off; contributors say so with `Assisted-by:` | `disclose` |
+| No AI credit in a commit, `Assisted-by: <tool>` included (`Assisted-by: none` passes) | `forbid` |
+| Every commit says whether AI helped, `Assisted-by: none` when it did not (merge, revert and fixup commits git wrote are exempt) | `require` |
+
+## Pull request checks
+
+Besides its commits, a pull request run can check what a reviewer reads first:
+its description and its size. Turn the rules on in `cchk.toml`:
+
+```toml
+[pull_request]
+ai_declaration_checkboxes = ["No AI tools were used", "AI tools were used"]  # CC501
+require_issue_reference = true  # CC502
+description_min_length = 50     # CC503
+max_changed_files = 100         # CC504
+max_changed_lines = 800         # CC505
+ai_max_changed_lines = 400      # smaller cap when an AI tool helped
+```
+
+- **AI declaration (CC501):** the description must tick exactly one of the
+  template's boxes; an empty description fails too. Runs with
+  `pr-body-ai-attribution: true`, which also fails a description that credits
+  an AI co-author under `ai_attribution = "forbid"`.
+- **Issue reference and length (CC502, CC503):** the description names the
+  issue it is for, and says enough in the author's own words. These need no
+  input: every pull request run checks them.
+- **Size (CC504, CC505):** the files and lines the pull request changes,
+  counted from the merge base, so they need `fetch-depth: 0`. Lock files such
+  as `package-lock.json` and `uv.lock` add no lines.
+
+A finding shows up in the report like any other:
+
+> ```diff
+> @@ PR description @@
+> # Name the issue this change is for, e.g. "Fixes #123"
+> # Say what the change does and why
+> ```
+
+Every rule: [commit-check.com/rules](https://commit-check.com/rules/#cc501).
+
+## What it looks like
+
+The report at the top is a failing run: its heading says so, each group gets
+one line, and what failed is shown as a diff, red for what was found and green
+for what to write instead. Each commit and rule is linked under it, and two
+folds hold the rest: how to fix it (a prompt for an AI coding agent, and the git
+commands) and the full list. The other results follow the same layout:
 
 - **Passed:** the heading reads "Commit Check passed", with the list folded away.
 - **Warned:** a rule under `warn` gets its own diff under "Warnings", a ⚠ in
@@ -220,60 +291,6 @@ The step log prints the same list, each group folded under its own result, plus
 one annotation per finding on the run page. With `pr-comments: true` the same
 report is posted to the pull request, and later runs edit that one comment
 instead of adding more.
-
-With `pr-body-ai-attribution: true` and `ai_attribution = "forbid"`, a
-description that credits an AI co-author fails the same way, and the diff is
-the line to remove:
-
-> ```diff
-> @@ PR description @@
-> - Co-Authored-By: Claude <noreply@anthropic.com>
-> ```
-
-If your pull request template asks the author to tick "No AI tools were used"
-or "AI tools were used", name those boxes and the description must tick exactly
-one of them (CC501). An empty description fails too:
-
-```toml
-[pull_request]
-ai_declaration_checkboxes = ["No AI tools were used", "AI tools were used"]
-```
-
-> ```diff
-> @@ PR description @@
-> # Tick the box that applies: "No AI tools were used" or "AI tools were used"
-> ```
-
-The description can also be asked to name an issue (CC502) and to say enough
-in the author's own words (CC503). These need no input: set them in
-`cchk.toml` and every pull request run checks them.
-
-```toml
-[pull_request]
-require_issue_reference = true
-description_min_length = 50
-```
-
-> ```diff
-> @@ PR description @@
-> # Name the issue this change is for, e.g. "Fixes #123"
-> # Say what the change does and why
-> ```
-
-A pull request can also be capped in size: the files (CC504) and the lines
-(CC505) it changes, with a smaller cap when an AI tool helped. These need no
-input either, only `fetch-depth: 0`, since both are counted from the merge
-base. Lock files such as `package-lock.json` and `uv.lock` add no lines.
-
-```toml
-[pull_request]
-max_changed_files = 100
-max_changed_lines = 800
-ai_max_changed_lines = 400
-```
-
-With `ai-label: true`, a pull request an AI tool wrote also gets the
-`ai-assisted` label.
 
 ## Outputs
 
@@ -324,55 +341,36 @@ downstream jobs can build their own reports or gate on individual rules.
 
 ## Action, pre-commit hook, or GitHub App?
 
-All three run the same `commit-check` engine against the same
-`commit-check.toml` / `cchk.toml`; they differ in where they run and what they
-can see.
+All three run the same `commit-check` engine against the same `cchk.toml`:
 
-| | GitHub Action (this repo) | [pre-commit hook](https://commit-check.com/guides/pre-commit/) | [Commit Check GitHub App](https://github.com/apps/commit-check) |
-|---|---|---|---|
-| **Where it runs** | In your workflow, on the runner, after the push | On the contributor's machine, at `git commit` / `git push` | Hosted by commit-check; installed on the repository, no workflow file |
-| **What it checks** | Every PR commit's message, plus the PR title, branch and author checks you enable; renders a job summary, annotations, a PR comment and the `result` output | Message (`commit-msg` stage), branch, author; tag, force-push and files (`pre-push`) — one commit at a time, before it exists | Every commit of a push or pull request: message, branch, author (the PR title only in squash mode); reported as one **Commit Check** check run per commit |
-| **When to pick it** | You want enforcement in CI that a contributor cannot skip, per-rule outputs for later steps, or you run on GitHub Enterprise Server / need `CCHK_*` overrides | You want the fastest feedback and to stop bad commits before they are pushed; pair it with the Action, since hooks are opt-in | You want zero YAML and no Actions minutes, or feedback on [fork pull requests](docs/fork-pr-comments.md) without the Action's read-only-token limits |
+- **This Action** runs in your workflow, after the push, where a contributor
+  cannot skip it. It adds the job summary, annotations, the PR comment and the
+  `result` output, and works on GitHub Enterprise Server and with `CCHK_*`
+  overrides.
+- **The [pre-commit hook](https://commit-check.com/guides/pre-commit/)** runs on
+  the contributor's machine, at `git commit` and `git push`: the fastest
+  feedback, before a bad commit exists. Hooks are opt-in, so pair it with the
+  Action.
+- **The [Commit Check GitHub App](https://github.com/apps/commit-check)** needs no
+  YAML and no Actions minutes: one check run per commit of every push and pull
+  request, also on [fork pull requests](docs/fork-pr-comments.md).
 
-Most teams pair the pre-commit hook (fast, local) with the Action (enforced):
-the hook catches a bad message before it is pushed, and the Action is why CI
-fails when a contributor did not install the hook.
-
-## Used by
-
-<p align="center">
-  <a href="https://github.com/apache"><img src="https://avatars.githubusercontent.com/u/47359?s=200&v=4" alt="Apache" width="28"/></a>
-  <strong>Apache</strong>&nbsp;&nbsp;
-  <a href="https://github.com/discovery-unicamp"><img src="https://avatars.githubusercontent.com/u/112810766?s=200&v=4" alt="discovery-unicamp" width="28"/></a>
-  <strong>discovery-unicamp</strong>&nbsp;&nbsp;
-  <a href="https://github.com/TexasInstruments"><img src="https://avatars.githubusercontent.com/u/24322022?s=200&v=4" alt="Texas Instruments" width="28"/></a>
-  <strong>Texas Instruments</strong>&nbsp;&nbsp;
-  <a href="https://github.com/opencadc"><img src="https://avatars.githubusercontent.com/u/13909060?s=200&v=4" alt="OpenCADC" width="28"/></a>
-  <strong>OpenCADC</strong><br>
-  <a href="https://github.com/extrawest"><img src="https://avatars.githubusercontent.com/u/39154663?s=200&v=4" alt="Extrawest" width="28"/></a>
-  <strong>Extrawest</strong>&nbsp;&nbsp;
-  <a href="https://github.com/Chainlift"><img src="https://avatars.githubusercontent.com/u/204404276?s=200&v=4" alt="Chainlift" width="28"/></a>
-  <strong>Chainlift</strong>&nbsp;&nbsp;
-  <a href="https://github.com/mila-iqia"><img src="https://avatars.githubusercontent.com/u/11724251?s=200&v=4" alt="Mila" width="28"/></a>
-  <strong>Mila</strong>&nbsp;&nbsp;
-  <a href="https://github.com/RLinf/RLinf"><img src="https://avatars.githubusercontent.com/u/226440105?s=200&v=4" alt="RLinf" width="28"/></a>
-  <strong>RLinf</strong>&nbsp;&nbsp;
-  <a href="https://github.com/collective"><img src="https://avatars.githubusercontent.com/u/362867?s=200&v=4" alt="Collective" width="28"/></a>
-  <strong>Collective</strong>&nbsp;&nbsp;
-  <a href="https://github.com/cpp-linter"><img src="https://avatars.githubusercontent.com/cpp-linter?s=200&v=4" alt="cpp-linter" width="28"/></a>
-  <strong>cpp-linter</strong><br>
-  <a href="https://github.com/freebsd"><img src="https://avatars.githubusercontent.com/freebsd?s=200&v=4" alt="FreeBSD" width="28"/></a>
-  <strong>FreeBSD</strong>&nbsp;&nbsp;
-  <a href="https://github.com/junit-team"><img src="https://avatars.githubusercontent.com/junit-team?s=200&v=4" alt="JUnit" width="28"/></a>
-  <strong>JUnit</strong>&nbsp;&nbsp;
-  <a href="https://github.com/OpenVisualCloud"><img src="https://avatars.githubusercontent.com/u/46843401?s=200&v=4" alt="Open Visual Cloud" width="28"/></a>
-  <strong>Open Visual Cloud</strong>&nbsp;&nbsp;
-  <a href="https://github.com/cucumber"><img src="https://avatars.githubusercontent.com/u/320565?s=200&v=4" alt="Cucumber" width="28"/></a>
-  <strong>Cucumber</strong>&nbsp;&nbsp;
-  <strong> and <a href="https://github.com/commit-check/commit-check-action/network/dependents">many more</a>.</strong>
-</p>
+Most teams pair the pre-commit hook (fast, local) with the Action (enforced).
 
 ## Good to know
+
+<details>
+<summary><b>Shallow clones</b></summary>
+
+`fetch-depth: 0` is recommended, not required. A shallow clone holds only
+GitHub's merge commit, so the action lists the pull request's commits
+through the API — up to 250, with `pull-requests: read` — and fetches the
+head commit for the author checks. If the commits cannot be listed, it warns
+and checks HEAD alone; if the head commit cannot be fetched, it warns and
+skips the author checks. The `files` input and the pull request size caps
+need the full history.
+
+</details>
 
 <details>
 <summary><b>Runner requirements</b></summary>
