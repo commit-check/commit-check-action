@@ -6,14 +6,23 @@ on:
     - cron: '0 9 * * 1' # At 09:00 on Monday.
   workflow_dispatch:
 
+# commit-check-helper opens the pull request, so the Action's own checks run
+# on it, which they do not for one opened with GITHUB_TOKEN.
 permissions:
-  pull-requests: write
-  contents: write
+  contents: read
 
 jobs:
   used-by:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: token
+        with:
+          client-id: ${{ vars.COMMIT_CHECK_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.COMMIT_CHECK_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # create-pull-request authenticates its own push, so the token
@@ -33,8 +42,10 @@ jobs:
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
+          token: ${{ steps.token.outputs.token }}
+          sign-commits: true
           add-paths: "README.md" # the file path to commit
-          commit-message: "chore: update used-by badge by github-actions[bot]"
+          commit-message: "chore: update used-by badge"
           title: "chore: update used-by badge automatically"
           base: main
           labels: skip-changelog
