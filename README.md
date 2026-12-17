@@ -105,33 +105,33 @@ request against your `cchk.toml` and shows the author exactly what to change:
 ## Used by
 
 <p align="center">
-  <a href="https://github.com/apache"><img src="https://avatars.githubusercontent.com/u/47359?s=200&v=4" alt="Apache" width="28"/></a>
+  <a href="https://github.com/apache"><img src="https://avatars.githubusercontent.com/u/47359?s=200&v=4" align="absmiddle" alt="Apache" width="28"/></a>
   <strong>Apache</strong>&nbsp;&nbsp;
-  <a href="https://github.com/discovery-unicamp"><img src="https://avatars.githubusercontent.com/u/112810766?s=200&v=4" alt="discovery-unicamp" width="28"/></a>
+  <a href="https://github.com/discovery-unicamp"><img src="https://avatars.githubusercontent.com/u/112810766?s=200&v=4" align="absmiddle" alt="discovery-unicamp" width="28"/></a>
   <strong>discovery-unicamp</strong>&nbsp;&nbsp;
-  <a href="https://github.com/TexasInstruments"><img src="https://avatars.githubusercontent.com/u/24322022?s=200&v=4" alt="Texas Instruments" width="28"/></a>
+  <a href="https://github.com/TexasInstruments"><img src="https://avatars.githubusercontent.com/u/24322022?s=200&v=4" align="absmiddle" alt="Texas Instruments" width="28"/></a>
   <strong>Texas Instruments</strong>&nbsp;&nbsp;
-  <a href="https://github.com/opencadc"><img src="https://avatars.githubusercontent.com/u/13909060?s=200&v=4" alt="OpenCADC" width="28"/></a>
+  <a href="https://github.com/opencadc"><img src="https://avatars.githubusercontent.com/u/13909060?s=200&v=4" align="absmiddle" alt="OpenCADC" width="28"/></a>
   <strong>OpenCADC</strong><br>
-  <a href="https://github.com/extrawest"><img src="https://avatars.githubusercontent.com/u/39154663?s=200&v=4" alt="Extrawest" width="28"/></a>
+  <a href="https://github.com/extrawest"><img src="https://avatars.githubusercontent.com/u/39154663?s=200&v=4" align="absmiddle" alt="Extrawest" width="28"/></a>
   <strong>Extrawest</strong>&nbsp;&nbsp;
-  <a href="https://github.com/Chainlift"><img src="https://avatars.githubusercontent.com/u/204404276?s=200&v=4" alt="Chainlift" width="28"/></a>
+  <a href="https://github.com/Chainlift"><img src="https://avatars.githubusercontent.com/u/204404276?s=200&v=4" align="absmiddle" alt="Chainlift" width="28"/></a>
   <strong>Chainlift</strong>&nbsp;&nbsp;
-  <a href="https://github.com/mila-iqia"><img src="https://avatars.githubusercontent.com/u/11724251?s=200&v=4" alt="Mila" width="28"/></a>
+  <a href="https://github.com/mila-iqia"><img src="https://avatars.githubusercontent.com/u/11724251?s=200&v=4" align="absmiddle" alt="Mila" width="28"/></a>
   <strong>Mila</strong>&nbsp;&nbsp;
-  <a href="https://github.com/RLinf/RLinf"><img src="https://avatars.githubusercontent.com/u/226440105?s=200&v=4" alt="RLinf" width="28"/></a>
+  <a href="https://github.com/RLinf/RLinf"><img src="https://avatars.githubusercontent.com/u/226440105?s=200&v=4" align="absmiddle" alt="RLinf" width="28"/></a>
   <strong>RLinf</strong>&nbsp;&nbsp;
-  <a href="https://github.com/collective"><img src="https://avatars.githubusercontent.com/u/362867?s=200&v=4" alt="Collective" width="28"/></a>
+  <a href="https://github.com/collective"><img src="https://avatars.githubusercontent.com/u/362867?s=200&v=4" align="absmiddle" alt="Collective" width="28"/></a>
   <strong>Collective</strong>&nbsp;&nbsp;
-  <a href="https://github.com/cpp-linter"><img src="https://avatars.githubusercontent.com/cpp-linter?s=200&v=4" alt="cpp-linter" width="28"/></a>
+  <a href="https://github.com/cpp-linter"><img src="https://avatars.githubusercontent.com/cpp-linter?s=200&v=4" align="absmiddle" alt="cpp-linter" width="28"/></a>
   <strong>cpp-linter</strong><br>
-  <a href="https://github.com/freebsd"><img src="https://avatars.githubusercontent.com/freebsd?s=200&v=4" alt="FreeBSD" width="28"/></a>
+  <a href="https://github.com/freebsd"><img src="https://avatars.githubusercontent.com/freebsd?s=200&v=4" align="absmiddle" alt="FreeBSD" width="28"/></a>
   <strong>FreeBSD</strong>&nbsp;&nbsp;
-  <a href="https://github.com/junit-team"><img src="https://avatars.githubusercontent.com/junit-team?s=200&v=4" alt="JUnit" width="28"/></a>
+  <a href="https://github.com/junit-team"><img src="https://avatars.githubusercontent.com/junit-team?s=200&v=4" align="absmiddle" alt="JUnit" width="28"/></a>
   <strong>JUnit</strong>&nbsp;&nbsp;
-  <a href="https://github.com/OpenVisualCloud"><img src="https://avatars.githubusercontent.com/u/46843401?s=200&v=4" alt="Open Visual Cloud" width="28"/></a>
+  <a href="https://github.com/OpenVisualCloud"><img src="https://avatars.githubusercontent.com/u/46843401?s=200&v=4" align="absmiddle" alt="Open Visual Cloud" width="28"/></a>
   <strong>Open Visual Cloud</strong>&nbsp;&nbsp;
-  <a href="https://github.com/cucumber"><img src="https://avatars.githubusercontent.com/u/320565?s=200&v=4" alt="Cucumber" width="28"/></a>
+  <a href="https://github.com/cucumber"><img src="https://avatars.githubusercontent.com/u/320565?s=200&v=4" align="absmiddle" alt="Cucumber" width="28"/></a>
   <strong>Cucumber</strong>&nbsp;&nbsp;
   <strong> and <a href="https://github.com/commit-check/commit-check-action/network/dependents">many more</a>.</strong>
 </p>
@@ -171,31 +171,29 @@ and self-hosted runners: see [Good to know](#good-to-know).
 
 ## Inputs
 
-**What to check**
+| Input | Default | What it does |
+|---|---|---|
+| **What to check** | | |
+| `message` | `true` | Every commit message, against [Conventional Commits](https://www.conventionalcommits.org/) |
+| `branch` | `true` | The branch name, against [Conventional Branch](https://conventionalbranch.org/) |
+| `author-name` | `false` | Each commit's author name |
+| `author-email` | `false` | Each commit's author email |
+| `files` | `false` | The files each commit changes. Needs `fetch-depth: 0` |
+| `pr-title` | `false` | The pull request title, against the one-line message rules |
+| `pr-body-ai-attribution` | `false` | The pull request description, against the AI rules |
+| `message-ai-attribution` | `false` | Only the AI rules on every commit, in place of `message` |
+| **How to report** | | |
+| `job-summary` | `true` | Write the report to the job summary |
+| `pr-comments` | `false` | Post the report as one pull request comment, edited in place |
+| `ai-label` | `false` | Label a pull request an AI tool helped write |
+| `dry-run` | `false` | Report failures as warnings and always exit 0 |
+| `config-source` | `head` | Read the config from `head` or from the `base` branch |
 
-| Input | What it does |
-|---|---|
-| `message`<br>default `true` | Every commit message, against [Conventional Commits](https://www.conventionalcommits.org/) |
-| `branch`<br>default `true` | The branch name, against [Conventional Branch](https://conventionalbranch.org/) |
-| `author-name`<br>`author-email` | Each commit's author name and email |
-| `files` | The files each commit changes, against the `[files]` rules (size, prohibited paths, path length) and, when enabled, the `[agent]` rules. Needs `fetch-depth: 0` |
-| `pr-title` | The pull request title, the one a squash merge keeps, against the message rules a one-line title can meet |
-| `pr-body-ai-attribution` | The pull request description: the AI rules, the AI declaration boxes, and the [issue and length rules](#pull-request-checks) |
-| `message-ai-attribution` | Only the AI rules (`ai_attribution`) on every commit, author included. Takes the place of `message` |
-
-**How to report**
-
-| Input | What it does |
-|---|---|
-| `job-summary`<br>default `true` | Write the report to the job summary |
-| `pr-comments` | Post the report as a pull request comment, edited in place on later runs. Needs `pull-requests: write` |
-| `ai-label` | Label the pull request when an AI tool wrote any of it: `true` for `ai-assisted`, or the label's name. Labels are only added, never removed. Needs `pull-requests: write` |
-| `dry-run` | Report failures as warnings and always exit 0 |
-| `config-source`<br>default `head` | Where a pull request run reads the config: `head`, the checked-out files, or `base`, the base branch, so a pull request cannot loosen its own rules. See [Configuration](#configuration) |
-
-Inputs not marked default to `false`. `pr-title` and `pr-body-ai-attribution`
-run on pull request events only; fork pull requests under `pull_request` skip
-`pr-comments` and `ai-label` (see [Good to know](#good-to-know)).
+- `files` checks the `[files]` rules (size, prohibited paths, path length) and, when enabled, the `[agent]` rules.
+- `pr-body-ai-attribution` also checks the AI declaration boxes. The [issue and length rules](#pull-request-checks) run without it.
+- `pr-comments` and `ai-label` need `pull-requests: write`. `ai-label: true` adds the label `ai-assisted`; give a name to use another. Labels are only added, never removed.
+- `config-source: base` reads the config from the base branch, so a pull request cannot loosen its own rules. See [Configuration](#configuration).
+- `pr-title` and `pr-body-ai-attribution` run on pull request events only. Fork pull requests under `pull_request` skip `pr-comments` and `ai-label` (see [Good to know](#good-to-know)).
 
 > [!TIP]
 > `pull_request` does not fire when a title or description is edited. With
@@ -297,7 +295,7 @@ instead of adding more.
 ### `result`
 
 Structured check results as JSON, available to downstream steps via
-[`fromJSON`](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/accessing-contextual-information-about-workflow-runs#fromjson):
+[`fromJSON`](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#fromjson):
 
 ```yaml
 - uses: commit-check/commit-check-action@v2
