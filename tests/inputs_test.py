@@ -185,5 +185,5 @@ class TestFilesInputIsWired(unittest.TestCase):
 
     def test_the_readme_lists_it(self):
         self.assertIn(
-            "- **`files`**<br>The files each commit changes", self._read("README.md")
+            "| `files` | `false` |", self._read("README.md")
         )

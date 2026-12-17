@@ -171,27 +171,29 @@ and self-hosted runners: see [Good to know](#good-to-know).
 
 ## Inputs
 
-**What to check**
+| Input | Default | What it does |
+|---|---|---|
+| **What to check** | | |
+| `message` | `true` | Every commit message, against [Conventional Commits](https://www.conventionalcommits.org/) |
+| `branch` | `true` | The branch name, against [Conventional Branch](https://conventionalbranch.org/) |
+| `author-name` | `false` | Each commit's author name |
+| `author-email` | `false` | Each commit's author email |
+| `files` | `false` | The files each commit changes. Needs `fetch-depth: 0` |
+| `pr-title` | `false` | The pull request title, against the one-line message rules |
+| `pr-body-ai-attribution` | `false` | The pull request description, against the AI rules |
+| `message-ai-attribution` | `false` | Only the AI rules on every commit, in place of `message` |
+| **How to report** | | |
+| `job-summary` | `true` | Write the report to the job summary |
+| `pr-comments` | `false` | Post the report as one pull request comment, edited in place |
+| `ai-label` | `false` | Label a pull request an AI tool helped write |
+| `dry-run` | `false` | Report failures as warnings and always exit 0 |
+| `config-source` | `head` | Read the config from `head` or from the `base` branch |
 
-- **`message`** · default `true`<br>Every commit message, against [Conventional Commits](https://www.conventionalcommits.org/).
-- **`branch`** · default `true`<br>The branch name, against [Conventional Branch](https://conventionalbranch.org/).
-- **`author-name`**, **`author-email`**<br>Each commit's author name and email.
-- **`files`**<br>The files each commit changes, against the `[files]` rules (size, prohibited paths, path length) and, when enabled, the `[agent]` rules. Needs `fetch-depth: 0`.
-- **`pr-title`**<br>The pull request title, the one a squash merge keeps, against the message rules a one-line title can meet.
-- **`pr-body-ai-attribution`**<br>The pull request description against the AI rules and the AI declaration boxes. The [issue and length rules](#pull-request-checks) run without it.
-- **`message-ai-attribution`**<br>Only the AI rules (`ai_attribution`) on every commit, author included. Takes the place of `message`.
-
-**How to report**
-
-- **`job-summary`** · default `true`<br>Write the report to the job summary.
-- **`pr-comments`**<br>Post the report as a pull request comment, edited in place on later runs. Needs `pull-requests: write`.
-- **`ai-label`**<br>Label the pull request when an AI tool wrote any of it: `true` for `ai-assisted`, or the label's name. Labels are only added, never removed. Needs `pull-requests: write`.
-- **`dry-run`**<br>Report failures as warnings and always exit 0.
-- **`config-source`** · default `head`<br>Where a pull request run reads the config: `head`, the checked-out files, or `base`, the base branch, so a pull request cannot loosen its own rules. See [Configuration](#configuration).
-
-Inputs not marked default to `false`. `pr-title` and `pr-body-ai-attribution`
-run on pull request events only; fork pull requests under `pull_request` skip
-`pr-comments` and `ai-label` (see [Good to know](#good-to-know)).
+- `files` checks the `[files]` rules (size, prohibited paths, path length) and, when enabled, the `[agent]` rules.
+- `pr-body-ai-attribution` also checks the AI declaration boxes. The [issue and length rules](#pull-request-checks) run without it.
+- `pr-comments` and `ai-label` need `pull-requests: write`. `ai-label: true` adds the label `ai-assisted`; give a name to use another. Labels are only added, never removed.
+- `config-source: base` reads the config from the base branch, so a pull request cannot loosen its own rules. See [Configuration](#configuration).
+- `pr-title` and `pr-body-ai-attribution` run on pull request events only. Fork pull requests under `pull_request` skip `pr-comments` and `ai-label` (see [Good to know](#good-to-know)).
 
 > [!TIP]
 > `pull_request` does not fire when a title or description is edited. With
