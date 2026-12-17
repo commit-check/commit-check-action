@@ -184,6 +184,4 @@ class TestFilesInputIsWired(unittest.TestCase):
         self.assertIn("        FILES: ${{ inputs.files }}\n", action)
 
     def test_the_readme_lists_it(self):
-        self.assertIn(
-            "| `files` | `false` |", self._read("README.md")
-        )
+        self.assertIn("| `files` | `false` |", self._read("README.md"))
