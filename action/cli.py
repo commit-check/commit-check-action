@@ -337,6 +337,12 @@ def config_notices(data: Any) -> list[str]:
     ]
 
 
+#: The bots whose subject and title length the CLI does not measure, once it is
+#: told that one of them is the author. Their login is also their git name,
+#: unless Renovate is set up to commit under another one.
+DEPENDENCY_UPDATE_BOTS = ("dependabot[bot]", "renovate[bot]")
+
+
 def pr_author_env() -> dict[str, str] | None:
     """The pull request's author, handed to the CLI as git's author."""
     login = context.get_pr_author_login()
@@ -701,14 +707,16 @@ def run_commit_check() -> tuple[int, list[model.ScopeResult]]:
         if pr_title:
             # --pr-title runs the --message rules a one-line title can meet:
             # none needing a body (CC011), a sign-off (CC012) or an author
-            # (CC017), and its advice does not say to re-commit. The author
-            # goes along as for a commit: a dependency bot's title can be long.
+            # (CC017), and its advice does not say to re-commit. For anyone
+            # but these bots the CLI looks the author up itself: a login need
+            # not be the name git has, which commit.ignore_authors may list.
+            bot = context.get_pr_author_login() in DEPENDENCY_UPDATE_BOTS
             results.append(
                 check_scope(
                     "PR title",
                     ["--pr-title"],
                     input_text=pr_title,
-                    env=pr_author_env(),
+                    env=pr_author_env() if bot else None,
                 )
             )
 
