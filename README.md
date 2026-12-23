@@ -5,7 +5,7 @@
   <img src="https://raw.githubusercontent.com/commit-check/.github/main/branding/banner-light.png" alt="Commit Check">
 </picture>
 
-**Catch bad commits before they merge — on every pull request.**
+**Catch bad commits, human or AI — on every pull request.**
 
 [![Release](https://img.shields.io/github/v/release/commit-check/commit-check-action?labelColor=0b1620&color=2c9ccd&label=release)](https://github.com/commit-check/commit-check-action/releases)
 [![Used by](https://img.shields.io/static/v1?label=Used%20by&message=221&color=2c9ccd&logo=github&logoColor=white&labelColor=0b1620)](https://github.com/commit-check/commit-check-action/network/dependents)<!-- used by badge -->
