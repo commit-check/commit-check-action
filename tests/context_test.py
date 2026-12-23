@@ -4,12 +4,11 @@ import functools
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from helpers import SHA_A, SHA_B
+from helpers import SHA_A, SHA_B, FakeApi
 
 from action import context
 
@@ -519,22 +518,19 @@ class TestFetchPrHead(unittest.TestCase):
 class TestGetMessagesFromApi(unittest.TestCase):
     """A clone without the pull request's commits lists them through the API."""
 
-    def _run(self, total, api_commits, head="b2"):
-        pull = MagicMock()
-        pull.get_commits.return_value = [
-            MagicMock(
-                sha=sha,
-                commit=MagicMock(
-                    message=msg,
-                    author=MagicMock(email=f"{sha}@example.com"),
-                ),
-            )
-            for sha, msg in api_commits
-        ]
-        for listed in pull.get_commits.return_value:
-            listed.commit.author.name = f"author {listed.sha}"
-        github_module = MagicMock()
-        github_module.Github.return_value.get_repo.return_value.get_pull.return_value = pull
+    COMMITS = (("a1", "feat: one"), ("b2", "fix: two"))
+
+    def setUp(self):
+        context.API_AUTHORS.clear()
+        self.addCleanup(context.API_AUTHORS.clear)
+
+    @staticmethod
+    def _listed(sha, message):
+        author = {"name": f"author {sha}", "email": f"{sha}@example.com"}
+        return {"sha": sha, "commit": {"message": message, "author": author}}
+
+    def _run(self, total, listed, head="b2"):
+        api = FakeApi({("GET", "pulls/7/commits"): listed})
         env = {
             "GITHUB_TOKEN": "token",
             "GITHUB_REPOSITORY": "owner/repo",
@@ -547,23 +543,17 @@ class TestGetMessagesFromApi(unittest.TestCase):
                 return_value={"number": 7, "commits": total},
             ),
             patch("action.context.get_pr_head_sha", return_value=head),
-            patch.dict(sys.modules, {"github": github_module}),
+            api.installed(),
         ):
-            return context.get_messages_from_api(), github_module
+            return context.get_messages_from_api(), api
 
     def test_lists_the_commits_oldest_first(self):
-        commits = [("a1", "feat: one"), ("b2", "fix: two")]
-        result, github_module = self._run(2, commits)
-        self.assertEqual(result, commits)
-        self.assertEqual(
-            github_module.Github.call_args[1]["base_url"],
-            "https://ghe.example.com/api/v3",
-        )
+        result, api = self._run(2, [self._listed(*c) for c in self.COMMITS])
+        self.assertEqual(result, [*self.COMMITS])
+        self.assertEqual(api.url, "https://ghe.example.com/api/v3/repos/owner/repo")
 
     def test_records_each_commit_author(self):
-        context.API_AUTHORS.clear()
-        self.addCleanup(context.API_AUTHORS.clear)
-        self._run(2, [("a1", "feat: one"), ("b2", "fix: two")])
+        self._run(2, [self._listed(*c) for c in self.COMMITS])
         self.assertEqual(
             context.API_AUTHORS,
             {
@@ -573,39 +563,25 @@ class TestGetMessagesFromApi(unittest.TestCase):
         )
 
     def test_a_commit_without_an_author_records_nothing(self):
-        context.API_AUTHORS.clear()
-        self.addCleanup(context.API_AUTHORS.clear)
-        pull = MagicMock()
-        pull.get_commits.return_value = [
-            MagicMock(sha="b2", commit=MagicMock(message="fix: two", author=None))
-        ]
-        github_module = MagicMock()
-        github_module.Github.return_value.get_repo.return_value.get_pull.return_value = pull
-        env = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "owner/repo"}
-        with (
-            patch.dict(os.environ, env),
-            patch(
-                "action.context.get_pr_event", return_value={"number": 7, "commits": 1}
-            ),
-            patch("action.context.get_pr_head_sha", return_value="b2"),
-            patch.dict(sys.modules, {"github": github_module}),
-        ):
-            self.assertEqual(context.get_messages_from_api(), [("b2", "fix: two")])
+        listed = {"sha": "b2", "commit": {"message": "fix: two", "author": None}}
+        result, _ = self._run(1, [listed])
+        self.assertEqual(result, [("b2", "fix: two")])
         self.assertEqual(context.API_AUTHORS, {})
 
     def test_a_list_that_ends_elsewhere_is_not_used(self):
         # A force push after the event: same count, other commits.
-        result, _ = self._run(2, [("a1", "feat: one"), ("c3", "fix: other")])
+        others = [("a1", "feat: one"), ("c3", "fix: other")]
+        result, _ = self._run(2, [self._listed(*c) for c in others])
         self.assertEqual(result, [])
 
     def test_a_partial_list_is_not_used(self):
-        result, _ = self._run(3, [("a1", "feat: one"), ("b2", "fix: two")])
+        result, _ = self._run(3, [self._listed(*c) for c in self.COMMITS])
         self.assertEqual(result, [])
 
     def test_more_than_the_api_returns_is_left_unlisted(self):
-        result, github_module = self._run(context.API_COMMIT_LIMIT + 1, [])
+        result, api = self._run(context.API_COMMIT_LIMIT + 1, [])
         self.assertEqual(result, [])
-        github_module.Github.assert_not_called()
+        self.assertEqual(api.calls, [])
 
 
 class TestCheckoutHint(unittest.TestCase):

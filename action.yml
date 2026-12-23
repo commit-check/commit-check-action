@@ -107,13 +107,13 @@ runs:
           source "$WORK/venv/bin/activate"
         fi
 
-        # One download of the pinned closure, into the scratch dir. Wheels only:
+        # One download of the pinned wheel, into the scratch dir. Wheels only:
         # the offline install below cannot build an sdist, so a platform without
         # binary wheels fails here, with pip's message, rather than later.
         $PYTHON_CMD -I -m pip download -q --only-binary=:all: -d "$WORK/wheels" -r "$GITHUB_ACTION_PATH/requirements.txt"
 
-        # Verify the commit-check wheel's build provenance (PyGithub and the
-        # transitive wheels are pinned but not attested; see README "Runner requirements").
+        # Verify the build provenance of the commit-check wheel, the only
+        # package installed (see README "Runner requirements").
         WHEEL=$(ls "$WORK"/wheels/commit_check-*.whl)   # exactly one: pip download of a == pin
         if ! gh attestation verify "$WHEEL" -R commit-check/commit-check; then
           echo "::error::Attestation verification failed for $(basename "$WHEEL") (self-hosted runners need the gh CLI). Aborting installation."

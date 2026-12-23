@@ -4,10 +4,11 @@ the AI label."""
 import json
 import os
 import sys
+import urllib.parse
 import uuid
 from typing import Any
 
-from action import cli, context, inputs, model, render
+from action import cli, context, github_api, inputs, model, render
 
 #: The colour a label gets when the Action has to create it.
 AI_LABEL_COLOR = "8250df"
@@ -124,15 +125,15 @@ def get_pr_number() -> int:
     )
 
 
-def _is_bot(comment: Any) -> bool:
+def _is_bot(comment: dict[str, Any]) -> bool:
     """Whether a comment was posted by a bot account rather than a person."""
-    try:
-        return comment.user.type == "Bot"
-    except Exception:  # noqa: BLE001 - an unknown author is not a bot
-        return False
+    # A deleted account leaves its comments with no user.
+    return (comment.get("user") or {}).get("type") == "Bot"
 
 
-def _find_own_comments(comments: list[Any]) -> tuple[Any | None, list[Any]]:
+def _find_own_comments(
+    comments: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """Pick the comment to update and the ones to delete.
 
     Returns ``(target, stale)``. Only comments a bot posted with
@@ -140,7 +141,11 @@ def _find_own_comments(comments: list[Any]) -> tuple[Any | None, list[Any]]:
     the marker too (quoting a report, say), and their comment is theirs.
     A report from before v2.13.0 has no marker and is left as it is.
     """
-    marked = [c for c in comments if render.COMMENT_MARKER in c.body and _is_bot(c)]
+    marked = [
+        c
+        for c in comments
+        if render.COMMENT_MARKER in (c.get("body") or "") and _is_bot(c)
+    ]
     if marked:
         return marked[-1], marked[:-1]
     return None, []
@@ -185,81 +190,49 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
         )
         return 0
 
-    try:
-        from github import (  # type: ignore
-            Auth,
-            Github,
-            GithubException,
-            RateLimitExceededException,
-        )
-    except ImportError as e:
-        # Imported here, so it has to be caught here. Leaving it inside the
-        # try below would bind GithubException only on success — and an
-        # ImportError would then make the `except GithubException` clause
-        # itself raise NameError, which propagates past the `except Exception`
-        # underneath it and kills a step that is meant to be non-fatal.
-        print(f"::warning::Unable to post PR comment: {e}", file=sys.stderr)
-        return 0
-
     # Set once the report is on the pull request, so a refusal while deleting
     # an old copy does not get the summary to say the comment never came.
     posted = False
     try:
-        token = os.getenv("GITHUB_TOKEN")
-        repo_name = os.getenv("GITHUB_REPOSITORY")
+        repo = github_api.repository()
         pr_number = get_pr_number()
-
-        if not token:
-            raise ValueError("GITHUB_TOKEN is not set")
-        if not repo_name:
-            raise ValueError("GITHUB_REPOSITORY is not set")
-
-        api_url = os.getenv("GITHUB_API_URL", "https://api.github.com")
-        g = Github(auth=Auth.Token(token), base_url=api_url)
-        repo = g.get_repo(repo_name)
-        pull_request = repo.get_issue(pr_number)
-
         pr_comment_body = render.render_pr_comment(results)
+        thread = f"issues/{pr_number}/comments"
 
-        target, stale = _find_own_comments(list(pull_request.get_comments()))
+        target, stale = _find_own_comments(repo.every(thread))
 
         if target is not None:
-            if target.body == pr_comment_body:
+            if target["body"] == pr_comment_body:
                 print(f"PR comment already up-to-date for PR #{pr_number}.")
                 return model.exit_code_for(results)
             print(f"Updating the last comment on PR #{pr_number}.")
-            target.edit(pr_comment_body)
+            repo.call(
+                "PATCH", f"issues/comments/{target['id']}", {"body": pr_comment_body}
+            )
             posted = True
             for comment in stale:
                 print(f"Deleting an old comment on PR #{pr_number}.")
-                comment.delete()
+                repo.call("DELETE", f"issues/comments/{comment['id']}")
         else:
             print(f"Creating a new comment on PR #{pr_number}.")
-            pull_request.create_comment(body=pr_comment_body)
+            repo.call("POST", thread, {"body": pr_comment_body})
 
         return model.exit_code_for(results)
-    except GithubException as e:
+    except github_api.ApiError as e:
         if e.status == 403:
-            # GithubException.data is whatever the response decoded to, which
-            # is None for an empty body and a str for a non-JSON one. Reaching
-            # for .get unguarded would raise inside this handler and escape the
-            # function, turning the best-effort path into a step failure.
-            detail = e.data.get("message") if isinstance(e.data, dict) else None
             print(
                 "::warning::Unable to post PR comment (403 Forbidden). "
                 "Ensure your workflow grants 'pull-requests: write' permission. "
-                f"Error: {detail or e}",
+                f"Error: {e.detail or e}",
                 file=sys.stderr,
             )
             # The annotation alone is easy to miss on a green run: the
             # summary is where a reader looks for the comment that never came.
             # A rate limit or a locked pull request also answers 403, and no
-            # permission fixes either, so those keep just the warning. The text
-            # covers secondary limits PyGithub does not classify.
-            text = (detail or "").lower()
+            # permission fixes either, so those keep just the warning.
+            text = e.detail.lower()
             permission_fixes_it = not (
-                isinstance(e, RateLimitExceededException)
-                or any(w in text for w in ("rate limit", "abuse detection", "locked"))
+                e.rate_limited or "abuse detection" in text or "locked" in text
             )
             if not posted and permission_fixes_it:
                 _add_summary_note(
@@ -344,41 +317,34 @@ def add_ai_label(results: list[model.ScopeResult]) -> None:
         return
 
     try:
-        from github import Auth, Github, GithubException  # type: ignore
-    except ImportError as e:
-        print(f"::warning::Unable to add the AI label: {e}", file=sys.stderr)
-        return
-
-    try:
-        token = os.getenv("GITHUB_TOKEN")
-        repo_name = os.getenv("GITHUB_REPOSITORY")
-        if not token:
-            raise ValueError("GITHUB_TOKEN is not set")
-        if not repo_name:
-            raise ValueError("GITHUB_REPOSITORY is not set")
+        repo = github_api.repository()
         pr_number = get_pr_number()
-        api_url = os.getenv("GITHUB_API_URL", "https://api.github.com")
-        repo = Github(auth=Auth.Token(token), base_url=api_url).get_repo(repo_name)
-        issue = repo.get_issue(pr_number)
-        if any(label.name == name for label in issue.labels):
+        on_the_pr = f"issues/{pr_number}/labels"
+        if any(label["name"] == name for label in repo.every(on_the_pr)):
             print(f"PR #{pr_number} already has the label '{name}' ({found}).")
             return
         try:
-            repo.get_label(name)
-        except GithubException as e:
+            repo.call("GET", f"labels/{urllib.parse.quote(name, safe='')}")
+        except github_api.ApiError as e:
             if e.status != 404:
                 raise
             try:
-                repo.create_label(
-                    name, AI_LABEL_COLOR, "Written with the help of an AI tool"
+                repo.call(
+                    "POST",
+                    "labels",
+                    {
+                        "name": name,
+                        "color": AI_LABEL_COLOR,
+                        "description": "Written with the help of an AI tool",
+                    },
                 )
-            except GithubException as created:
+            except github_api.ApiError as created:
                 # 422: another run created it in the meantime; use that one.
                 if created.status != 422:
                     raise
-        issue.add_to_labels(name)
+        repo.call("POST", on_the_pr, {"labels": [name]})
         print(f"Added the label '{name}' to PR #{pr_number}: {found}.")
-    except GithubException as e:
+    except github_api.ApiError as e:
         hint = (
             " Ensure your workflow grants 'pull-requests: write' permission."
             if e.status == 403

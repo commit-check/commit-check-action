@@ -1,8 +1,9 @@
 """Fixtures and builders the test modules share."""
 
 import re
+from unittest.mock import patch
 
-from action import model
+from action import github_api, model
 
 HOOK_GUIDE = "https://commit-check.com/guides/integrations/#as-a-pre-commit-hook"
 
@@ -181,3 +182,34 @@ def files_scope(sha: str = SHA_B, *checks) -> model.ScopeResult:
 
 def files_pass(value: str = "2 file(s)", status: str = "pass") -> dict[str, str]:
     return make_check("file_pattern", status=status, rule_id="CC303", value=value)
+
+
+class FakeApi:
+    """GitHub's REST API for a test: an answer per call, and the calls made.
+
+    ``answers`` maps ``(method, path)`` to what the call returns, or to the
+    exception it raises. A list nobody gave an answer for is empty.
+    """
+
+    def __init__(self, answers=None):
+        self.answers = answers or {}
+        self.calls = []
+        self.url = ""
+
+    def installed(self):
+        """Put this in place of the real calls."""
+
+        def call(repository, method, path, payload=None):
+            self.url = repository.url
+            path = path.partition("?")[0]
+            self.calls.append((method, path, payload))
+            answer = self.answers.get((method, path), [] if method == "GET" else None)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        return patch.object(github_api.Repository, "call", call)
+
+    def made(self, method):
+        """The calls of one method, as ``(path, payload)``."""
+        return [(path, payload) for m, path, payload in self.calls if m == method]

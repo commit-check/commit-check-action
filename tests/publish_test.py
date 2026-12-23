@@ -2,13 +2,13 @@
 
 import json
 import os
-import sys
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from helpers import (
     SHA_B,
+    FakeApi,
     fail_scope,
     fix_scope,
     make_check,
@@ -17,6 +17,7 @@ from helpers import (
 )
 
 from action import cli, model, publish, render
+from action.github_api import ApiError
 
 
 class TestAddJobSummary(unittest.TestCase):
@@ -233,158 +234,67 @@ class TestAddPrComments(unittest.TestCase):
         self.assertIn("read-only", content)
         self.assertIn("fork-pr-comments", content)
 
-    def test_creates_comment_with_rendered_body(self):
-        mock_pull_request = MagicMock()
-        mock_pull_request.get_comments.return_value = []
-        mock_repo = MagicMock()
-        mock_repo.get_issue.return_value = mock_pull_request
-
-        github_module = MagicMock()
-        github_module.Github.return_value.get_repo.return_value = mock_repo
-
+    def _run(self, *comments):
+        """Post a failing report on a pull request that has ``comments``."""
+        api = FakeApi({("GET", "issues/12/comments"): list(comments)})
         with (
             patch("action.inputs.PR_COMMENTS_ENABLED", True),
             patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch.dict(
-                os.environ,
-                {
-                    "GITHUB_TOKEN": "token",
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_REF": "refs/pull/12/merge",
-                },
-            ),
-            patch.dict(sys.modules, {"github": github_module}),
+            patch.dict(os.environ, PR_ENV),
+            api.installed(),
+            patch("builtins.print"),
         ):
             rc = publish.add_pr_comments([fail_scope()])
         self.assertEqual(rc, 1)
-        self.assertEqual(mock_pull_request.create_comment.call_count, 1)
-        body = mock_pull_request.create_comment.call_args[1]["body"]
-        self.assertTrue(body.startswith(render.COMMENT_MARKER))
-        self.assertIn("```diff\n@@ Commit 1/1 @@\n- bad message\n", body)
+        return api
+
+    def test_creates_comment_with_rendered_body(self):
+        api = self._run()
+        [(path, payload)] = api.made("POST")
+        self.assertEqual(path, "issues/12/comments")
+        self.assertTrue(payload["body"].startswith(render.COMMENT_MARKER))
+        self.assertIn("```diff\n@@ Commit 1/1 @@\n- bad message\n", payload["body"])
+        self.assertEqual(api.url, "https://ghe.example.com/api/v3/repos/owner/repo")
 
     def test_updates_existing_comment_when_changed(self):
         # The report an earlier run posted: the marker, and posted by the bot,
         # which is what makes it safe to edit.
-        old_comment = MagicMock(body=f"{render.COMMENT_MARKER}\nold report")
-        old_comment.user.type = "Bot"
-        mock_pull_request = MagicMock()
-        mock_pull_request.get_comments.return_value = [old_comment]
-        mock_repo = MagicMock()
-        mock_repo.get_issue.return_value = mock_pull_request
-
-        github_module = MagicMock()
-        github_module.Github.return_value.get_repo.return_value = mock_repo
-
-        with (
-            patch("action.inputs.PR_COMMENTS_ENABLED", True),
-            patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch.dict(
-                os.environ,
-                {
-                    "GITHUB_TOKEN": "token",
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_REF": "refs/pull/12/merge",
-                },
-            ),
-            patch.dict(sys.modules, {"github": github_module}),
-            patch("builtins.print"),
-        ):
-            rc = publish.add_pr_comments([fail_scope()])
-        self.assertEqual(rc, 1)
-        old_comment.edit.assert_called_once()
-        old_comment.delete.assert_not_called()
+        api = self._run(own_comment(1, "old report"))
+        body = render.render_pr_comment([fail_scope()])
+        self.assertEqual(api.made("PATCH"), [("issues/comments/1", {"body": body})])
+        self.assertEqual(api.made("DELETE"), [])
+        self.assertEqual(api.made("POST"), [])
 
     def test_skips_when_comment_is_up_to_date(self):
-        body = render.render_pr_comment([fail_scope()])
-        existing = MagicMock(body=body)
-        existing.user.type = "Bot"
-        mock_pull_request = MagicMock()
-        mock_pull_request.get_comments.return_value = [existing]
-        mock_repo = MagicMock()
-        mock_repo.get_issue.return_value = mock_pull_request
-
-        github_module = MagicMock()
-        github_module.Github.return_value.get_repo.return_value = mock_repo
-
-        with (
-            patch("action.inputs.PR_COMMENTS_ENABLED", True),
-            patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch.dict(
-                os.environ,
-                {
-                    "GITHUB_TOKEN": "token",
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_REF": "refs/pull/12/merge",
-                },
-            ),
-            patch.dict(sys.modules, {"github": github_module}),
-            patch("builtins.print"),
-        ):
-            rc = publish.add_pr_comments([fail_scope()])
-        self.assertEqual(rc, 1)
-        existing.edit.assert_not_called()
-        mock_pull_request.create_comment.assert_not_called()
+        current = own_comment(1, "")
+        current["body"] = render.render_pr_comment([fail_scope()])
+        api = self._run(current)
+        self.assertEqual([method for method, *_ in api.calls], ["GET"])
 
     def test_the_newest_report_is_updated_and_older_ones_deleted(self):
         """Duplicates (two runs racing to create the first comment, say)
         collapse into the newest one."""
-        older = MagicMock(body=f"{render.COMMENT_MARKER}\nolder report")
-        older.user.type = "Bot"
-        newer = MagicMock(body=f"{render.COMMENT_MARKER}\nnewer report")
-        newer.user.type = "Bot"
-        mock_pull_request = MagicMock()
-        mock_pull_request.get_comments.return_value = [older, newer]
-        mock_repo = MagicMock()
-        mock_repo.get_issue.return_value = mock_pull_request
-        github_module = MagicMock()
-        github_module.Github.return_value.get_repo.return_value = mock_repo
-
-        with (
-            patch("action.inputs.PR_COMMENTS_ENABLED", True),
-            patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch.dict(
-                os.environ,
-                {
-                    "GITHUB_TOKEN": "token",
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_REF": "refs/pull/12/merge",
-                },
-            ),
-            patch.dict(sys.modules, {"github": github_module}),
-            patch("builtins.print"),
-        ):
-            rc = publish.add_pr_comments([fail_scope()])
-        self.assertEqual(rc, 1)
-        github_module.Github.return_value.get_repo.assert_called_once_with("owner/repo")
-        mock_repo.get_issue.assert_called_once_with(12)
-        newer.edit.assert_called_once_with(render.render_pr_comment([fail_scope()]))
-        newer.delete.assert_not_called()
-        older.delete.assert_called_once_with()
-        older.edit.assert_not_called()
-        mock_pull_request.create_comment.assert_not_called()
+        api = self._run(own_comment(1, "older report"), own_comment(2, "newer report"))
+        body = render.render_pr_comment([fail_scope()])
+        self.assertEqual(api.made("PATCH"), [("issues/comments/2", {"body": body})])
+        self.assertEqual(api.made("DELETE"), [("issues/comments/1", None)])
+        self.assertEqual(api.made("POST"), [])
 
 
-class _StubGithubException(Exception):
-    """Stands in for github.GithubException, which is mocked away in these tests.
-
-    The real class has to be a genuine exception type or the ``except`` clause
-    in add_pr_comments raises TypeError before the handler is reached.
-    """
-
-    def __init__(self, status, data=None):
-        super().__init__(f"status {status}")
-        self.status = status
-        # Stored as given, exactly as PyGithub does. Coercing a falsy payload
-        # to {} here would hide the very shapes the handler has to survive.
-        self.data = data
+#: A pull request run on a GitHub Enterprise Server.
+PR_ENV = {
+    "GITHUB_TOKEN": "token",
+    "GITHUB_REPOSITORY": "owner/repo",
+    "GITHUB_EVENT_NAME": "pull_request",
+    "GITHUB_REF": "refs/pull/12/merge",
+    "GITHUB_API_URL": "https://ghe.example.com/api/v3",
+}
 
 
-class _RateLimited(_StubGithubException):
-    """Stands in for github.RateLimitExceededException."""
+def own_comment(number, report):
+    """A comment of an earlier run, as the API lists it."""
+    body = f"{render.COMMENT_MARKER}\n{report}"
+    return {"id": number, "body": body, "user": {"type": "Bot"}}
 
 
 class TestAddPrCommentsFailures(unittest.TestCase):
@@ -395,31 +305,17 @@ class TestAddPrCommentsFailures(unittest.TestCase):
     on the page says why.
     """
 
-    def _run(self, side_effect, summary_path=None, comments=()):
-        mock_pull_request = MagicMock()
-        mock_pull_request.get_comments.return_value = list(comments)
-        mock_pull_request.create_comment.side_effect = side_effect
-        mock_repo = MagicMock()
-        mock_repo.get_issue.return_value = mock_pull_request
-
-        github_module = MagicMock()
-        github_module.GithubException = _StubGithubException
-        github_module.Github.return_value.get_repo.return_value = mock_repo
-        github_module.RateLimitExceededException = _RateLimited
-
+    def _run(self, refusal, summary_path=None, comments=(), refused="POST"):
+        thread = "issues/12/comments"
+        refused_path = thread if refused == "POST" else "issues/comments/1"
+        api = FakeApi(
+            {("GET", thread): list(comments), (refused, refused_path): refusal}
+        )
         with (
             patch("action.inputs.PR_COMMENTS_ENABLED", True),
             patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch.dict(
-                os.environ,
-                {
-                    "GITHUB_TOKEN": "token",
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_REF": "refs/pull/12/merge",
-                },
-            ),
-            patch.dict(sys.modules, {"github": github_module}),
+            patch.dict(os.environ, PR_ENV),
+            api.installed(),
             patch("action.inputs.JOB_SUMMARY_ENABLED", summary_path is not None),
             patch("action.inputs.GITHUB_STEP_SUMMARY", summary_path),
             patch("builtins.print") as mock_print,
@@ -433,9 +329,7 @@ class TestAddPrCommentsFailures(unittest.TestCase):
         return rc, printed
 
     def test_forbidden_names_the_permission_that_actually_grants_this(self):
-        rc, printed = self._run(
-            _StubGithubException(403, {"message": "Resource not accessible"})
-        )
+        rc, printed = self._run(ApiError(403, "Resource not accessible"))
         self.assertEqual(rc, 0)
         warning = next(w for w in printed if "::warning::" in w)
         # pull-requests, not issues: a PR comment is written with the
@@ -446,24 +340,19 @@ class TestAddPrCommentsFailures(unittest.TestCase):
         # refused, so the hint has to carry it through.
         self.assertIn("Resource not accessible", warning)
 
-    def test_forbidden_with_a_non_mapping_payload_still_warns(self):
-        # data is whatever the body decoded to: None when empty, a str when it
-        # is not JSON. Reaching for .get on either raises inside the handler
-        # and escapes the function, which would fail the step.
-        for payload in (None, "forbidden"):
-            with self.subTest(payload=payload):
-                rc, printed = self._run(_StubGithubException(403, payload))
-                self.assertEqual(rc, 0)
-                warning = next(w for w in printed if "::warning::" in w)
-                self.assertIn("pull-requests: write", warning)
-                self.assertIn("status 403", warning)
+    def test_forbidden_without_a_reason_still_warns(self):
+        rc, printed = self._run(ApiError(403))
+        self.assertEqual(rc, 0)
+        warning = next(w for w in printed if "::warning::" in w)
+        self.assertIn("pull-requests: write", warning)
+        self.assertIn("HTTP 403", warning)
 
     def test_forbidden_explains_the_missing_comment_in_the_summary(self):
         # A 403 leaves the run green with no comment; the annotation is easy
         # to miss, so the summary says what happened and how to grant it.
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
         rc, _ = self._run(
-            _StubGithubException(403, {"message": "Resource not accessible"}),
+            ApiError(403, "Resource not accessible"),
             summary_path=summary_path,
         )
         self.assertEqual(rc, 0)
@@ -479,20 +368,20 @@ class TestAddPrCommentsFailures(unittest.TestCase):
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
         with open(summary_path, "w", encoding="utf-8") as f:
             f.write("<sub>Checked by Commit Check</sub>")
-        self._run(_StubGithubException(403, None), summary_path=summary_path)
+        self._run(ApiError(403), summary_path=summary_path)
         with open(summary_path, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("</sub>\n\n---\n\n### ", content)
 
     def test_forbidden_without_a_summary_writes_no_note(self):
-        rc, _ = self._run(_StubGithubException(403, None))
+        rc, _ = self._run(ApiError(403))
         self.assertEqual(rc, 0)
 
     def test_rate_limit_refusal_adds_no_permissions_note(self):
         # A rate limit also answers 403; granting permissions cannot fix it.
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
         rc, printed = self._run(
-            _StubGithubException(403, {"message": "API rate limit exceeded"}),
+            ApiError(403, "API rate limit exceeded"),
             summary_path=summary_path,
         )
         self.assertEqual(rc, 0)
@@ -500,17 +389,15 @@ class TestAddPrCommentsFailures(unittest.TestCase):
         self.assertFalse(os.path.exists(summary_path))
 
     def test_secondary_rate_limit_adds_no_permissions_note(self):
-        # PyGithub raises RateLimitExceededException for secondary limits too,
-        # whose message need not say "rate limit".
+        # Its message need not say "rate limit"; the response's headers do.
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
         rc, _ = self._run(
-            _RateLimited(403, {"message": "Forbidden"}), summary_path=summary_path
+            ApiError(403, "Forbidden", rate_limited=True), summary_path=summary_path
         )
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(summary_path))
 
     def test_refusals_no_permission_fixes_add_no_note(self):
-        # Secondary limits PyGithub does not classify, and a locked pull request.
         for message in (
             "You have triggered an abuse detection mechanism.",
             "Unable to create comment because issue is locked.",
@@ -518,7 +405,7 @@ class TestAddPrCommentsFailures(unittest.TestCase):
             with self.subTest(message=message):
                 summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
                 rc, _ = self._run(
-                    _StubGithubException(403, {"message": message}),
+                    ApiError(403, message),
                     summary_path=summary_path,
                 )
                 self.assertEqual(rc, 0)
@@ -526,27 +413,22 @@ class TestAddPrCommentsFailures(unittest.TestCase):
 
     def test_refused_cleanup_after_an_update_adds_no_note(self):
         # The report was edited in place; only deleting an old copy failed.
-        def own(body):
-            comment = MagicMock()
-            comment.body = f"{render.COMMENT_MARKER}\n{body}"
-            comment.user.type = "Bot"
-            return comment
-
-        old, target = own("old"), own("stale report")
-        old.delete.side_effect = _StubGithubException(403, None)
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
-        rc, _ = self._run(None, summary_path=summary_path, comments=[old, target])
+        rc, printed = self._run(
+            ApiError(403),
+            summary_path=summary_path,
+            comments=[own_comment(1, "old"), own_comment(2, "stale report")],
+            refused="DELETE",
+        )
         self.assertEqual(rc, 0)
-        target.edit.assert_called_once()
+        self.assertTrue(any("::warning::" in w for w in printed), printed)
         self.assertFalse(os.path.exists(summary_path))
 
     def test_a_failed_summary_write_stays_best_effort(self):
         # The note is written from an exception handler; an OSError there
         # must not escape and fail the step.
         missing_dir = os.path.join(tempfile.mkdtemp(), "gone", "summary.txt")
-        rc, printed = self._run(
-            _StubGithubException(403, None), summary_path=missing_dir
-        )
+        rc, printed = self._run(ApiError(403), summary_path=missing_dir)
         self.assertEqual(rc, 0)
         self.assertTrue(
             any("Unable to write to the job summary" in w for w in printed), printed
@@ -554,14 +436,12 @@ class TestAddPrCommentsFailures(unittest.TestCase):
 
     def test_other_api_errors_add_no_summary_note(self):
         summary_path = os.path.join(tempfile.mkdtemp(), "summary.txt")
-        rc, _ = self._run(
-            _StubGithubException(500, {"message": "boom"}), summary_path=summary_path
-        )
+        rc, _ = self._run(ApiError(500, "boom"), summary_path=summary_path)
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(summary_path))
 
     def test_other_api_errors_are_annotated(self):
-        rc, printed = self._run(_StubGithubException(500, {"message": "boom"}))
+        rc, printed = self._run(ApiError(500, "boom"))
         self.assertEqual(rc, 0)
         self.assertTrue(
             any("::warning::" in w for w in printed),
@@ -576,41 +456,18 @@ class TestAddPrCommentsFailures(unittest.TestCase):
             f"a failed post must be annotated, got: {printed}",
         )
 
-    def test_a_missing_pygithub_is_a_warning_not_a_crash(self):
-        """``None`` in sys.modules makes the import raise ImportError."""
-        with (
-            patch("action.inputs.PR_COMMENTS_ENABLED", True),
-            patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}),
-            patch.dict(sys.modules, {"github": None}),
-            patch("builtins.print") as mock_print,
-        ):
-            rc = publish.add_pr_comments([fail_scope()])
-        self.assertEqual(rc, 0)
-        warning = mock_print.call_args[0][0]
-        self.assertTrue(warning.startswith("::warning::Unable to post PR comment: "))
-        self.assertIs(mock_print.call_args[1]["file"], sys.stderr)
-
     def test_a_missing_token_or_repository_is_named(self):
         for missing in ("GITHUB_TOKEN", "GITHUB_REPOSITORY"):
             with self.subTest(missing=missing):
-                github_module = MagicMock()
-                github_module.GithubException = _StubGithubException
-                env = {
-                    "GITHUB_TOKEN": "token",
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_REF": "refs/pull/12/merge",
-                    missing: "",
-                }
+                api = FakeApi()
                 with (
                     patch("action.inputs.PR_COMMENTS_ENABLED", True),
                     patch(
                         "action.publish.is_fork_pr_with_readonly_token",
                         return_value=False,
                     ),
-                    patch.dict(os.environ, env),
-                    patch.dict(sys.modules, {"github": github_module}),
+                    patch.dict(os.environ, {**PR_ENV, missing: ""}),
+                    api.installed(),
                     patch("builtins.print") as mock_print,
                 ):
                     rc = publish.add_pr_comments([fail_scope()])
@@ -619,7 +476,7 @@ class TestAddPrCommentsFailures(unittest.TestCase):
                     mock_print.call_args[0][0],
                     f"::warning::Unable to post PR comment: {missing} is not set",
                 )
-                github_module.Github.assert_not_called()
+                self.assertEqual(api.calls, [])
 
 
 class TestIsForkPrWithReadonlyToken(unittest.TestCase):
@@ -746,11 +603,8 @@ class TestFindOwnComments(unittest.TestCase):
     """Comment ownership: the action must never destroy a human's comment."""
 
     @staticmethod
-    def _comment(body: str, user_type: str = "Bot") -> MagicMock:
-        comment = MagicMock()
-        comment.body = body
-        comment.user.type = user_type
-        return comment
+    def _comment(body: str, user_type: str = "Bot") -> dict:
+        return {"body": body, "user": {"type": user_type}}
 
     def test_marked_comment_is_updated_and_older_ones_deleted(self):
         first = self._comment(f"{render.COMMENT_MARKER}\nold")
@@ -789,18 +643,17 @@ class TestFindOwnComments(unittest.TestCase):
         self.assertEqual(publish._find_own_comments([mine, quoted]), (mine, []))
         self.assertEqual(publish._find_own_comments([quoted]), (None, []))
 
+    def test_a_comment_without_an_author_is_not_a_bot(self):
+        """A deleted account can leave ``user`` empty; that is not a crash,
+        and not a licence to edit the comment either."""
+        orphan = {"body": f"{render.COMMENT_MARKER}\nold report", "user": None}
+        self.assertFalse(publish._is_bot(orphan))
+        self.assertEqual(publish._find_own_comments([orphan]), (None, []))
+
     def test_no_comments_yields_nothing_to_update(self):
         target, stale = publish._find_own_comments([])
         self.assertIsNone(target)
         self.assertEqual(stale, [])
-
-    def test_a_comment_without_an_author_is_not_a_bot(self):
-        """A deleted account can leave ``user`` empty; that is not a crash,
-        and not a licence to edit the comment either."""
-        orphan = self._comment(f"{render.COMMENT_MARKER}\nold report")
-        orphan.user = None
-        self.assertFalse(publish._is_bot(orphan))
-        self.assertEqual(publish._find_own_comments([orphan]), (None, []))
 
 
 class TestAiToolsFound(unittest.TestCase):
@@ -850,39 +703,29 @@ class TestAddAiLabel(unittest.TestCase):
     def setUp(self):
         cli.PR_BODY_AI_TOOLS.clear()
 
-    def _run(
-        self, results, label="true", labels=(), get_label=None, add=None, create=None
-    ):
-        issue = MagicMock()
-        issue.labels = [MagicMock() for _ in labels]
-        for mock_label, name in zip(issue.labels, labels):
-            mock_label.name = name
-        if add is not None:
-            issue.add_to_labels.side_effect = add
-        repo = MagicMock()
-        repo.get_issue.return_value = issue
-        if get_label is not None:
-            repo.get_label.side_effect = get_label
-        if create is not None:
-            repo.create_label.side_effect = create
-        github_module = MagicMock()
-        github_module.GithubException = _StubGithubException
-        github_module.Github.return_value.get_repo.return_value = repo
+    ON_THE_PR = "issues/12/labels"
+    ADDED = ((ON_THE_PR, {"labels": ["ai-assisted"]}),)
+
+    def _run(self, results, label="true", labels=(), **answers):
+        """Label a pull request that has ``labels``.
+
+        ``get``, ``create`` and ``add`` are the errors GitHub gives for
+        looking the label up, creating it and adding it.
+        """
+        name = "ai-assisted" if label == "true" else label.replace(" ", "%20")
+        api = FakeApi(
+            {
+                ("GET", self.ON_THE_PR): [{"name": name} for name in labels],
+                ("GET", f"labels/{name}"): answers.get("get"),
+                ("POST", "labels"): answers.get("create"),
+                ("POST", self.ON_THE_PR): answers.get("add"),
+            }
+        )
         with (
-            patch.dict(
-                os.environ,
-                {
-                    "AI_LABEL": label,
-                    "GITHUB_TOKEN": "token",
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_REF": "refs/pull/12/merge",
-                    "GITHUB_API_URL": "https://ghe.example.com/api/v3",
-                },
-            ),
+            patch.dict(os.environ, {**PR_ENV, "AI_LABEL": label}),
             patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
             patch("action.context.get_pr_opener_tool", return_value=None),
-            patch.dict(sys.modules, {"github": github_module}),
+            api.installed(),
             patch("builtins.print") as mock_print,
         ):
             publish.add_ai_label(results)
@@ -891,68 +734,54 @@ class TestAddAiLabel(unittest.TestCase):
             for c in mock_print.call_args_list
             if c[0] and isinstance(c[0][0], str)
         ]
-        return repo, issue, printed, github_module
+        return api, printed
 
     def test_adds_the_default_label(self):
-        repo, issue, printed, _ = self._run([self.AI_SCOPE])
-        issue.add_to_labels.assert_called_once_with("ai-assisted")
-        repo.create_label.assert_not_called()
+        api, printed = self._run([self.AI_SCOPE])
+        self.assertEqual(api.made("POST"), [*self.ADDED])
+        self.assertEqual(api.url, "https://ghe.example.com/api/v3/repos/owner/repo")
         self.assertIn("Added the label 'ai-assisted' to PR #12: Claude Code.", printed)
 
     def test_a_custom_label(self):
-        _repo, issue, _printed, _ = self._run([self.AI_SCOPE], label="AI generated")
-        issue.add_to_labels.assert_called_once_with("AI generated")
+        api, _ = self._run([self.AI_SCOPE], label="AI generated")
+        self.assertIn(("GET", "labels/AI%20generated", None), api.calls)
+        self.assertEqual(
+            api.made("POST"), [(self.ON_THE_PR, {"labels": ["AI generated"]})]
+        )
 
     def test_creates_a_missing_label(self):
-        repo, issue, _printed, _ = self._run(
-            [self.AI_SCOPE], get_label=_StubGithubException(404)
-        )
-        repo.create_label.assert_called_once_with(
-            "ai-assisted", publish.AI_LABEL_COLOR, "Written with the help of an AI tool"
-        )
-        issue.add_to_labels.assert_called_once_with("ai-assisted")
-
-    def test_uses_the_api_url_of_the_server(self):
-        _repo, _issue, _printed, github_module = self._run([self.AI_SCOPE])
-        self.assertEqual(
-            github_module.Github.call_args.kwargs["base_url"],
-            "https://ghe.example.com/api/v3",
-        )
+        api, _ = self._run([self.AI_SCOPE], get=ApiError(404))
+        new = {
+            "name": "ai-assisted",
+            "color": publish.AI_LABEL_COLOR,
+            "description": "Written with the help of an AI tool",
+        }
+        self.assertEqual(api.made("POST"), [("labels", new), *self.ADDED])
 
     def test_a_label_created_meanwhile_is_still_added(self):
-        _repo, issue, printed, _ = self._run(
-            [self.AI_SCOPE],
-            get_label=_StubGithubException(404),
-            create=_StubGithubException(422),
+        api, printed = self._run(
+            [self.AI_SCOPE], get=ApiError(404), create=ApiError(422)
         )
-        issue.add_to_labels.assert_called_once_with("ai-assisted")
+        self.assertEqual(api.made("POST")[1:], [*self.ADDED])
         self.assertIn("Added the label 'ai-assisted' to PR #12: Claude Code.", printed)
 
     def test_a_label_that_cannot_be_created_is_not_added(self):
-        _repo, issue, _printed, _ = self._run(
-            [self.AI_SCOPE],
-            get_label=_StubGithubException(404),
-            create=_StubGithubException(403),
-        )
-        issue.add_to_labels.assert_not_called()
+        api, _ = self._run([self.AI_SCOPE], get=ApiError(404), create=ApiError(403))
+        self.assertEqual([path for path, _ in api.made("POST")], ["labels"])
 
     def test_already_labelled(self):
-        _repo, issue, printed, _ = self._run([self.AI_SCOPE], labels=("ai-assisted",))
-        issue.add_to_labels.assert_not_called()
+        api, printed = self._run([self.AI_SCOPE], labels=("ai-assisted",))
+        self.assertEqual(api.made("POST"), [])
         self.assertTrue(any("already has the label" in p for p in printed))
 
     def test_no_ai_no_label_and_no_api_call(self):
-        _repo, _issue, printed, github_module = self._run(
-            [model.ScopeResult(label="Commit 1/1")]
-        )
-        github_module.Github.assert_not_called()
+        api, printed = self._run([model.ScopeResult(label="Commit 1/1")])
+        self.assertEqual(api.calls, [])
         self.assertIn("No AI tool found in the pull request; no label added.", printed)
 
     def test_off_or_outside_a_pull_request_does_nothing(self):
-        _repo, _issue, printed, github_module = self._run(
-            [self.AI_SCOPE], label="false"
-        )
-        github_module.Github.assert_not_called()
+        api, printed = self._run([self.AI_SCOPE], label="false")
+        self.assertEqual(api.calls, [])
         self.assertEqual(printed, [])
         with (
             patch.dict(os.environ, {"AI_LABEL": "true", "GITHUB_EVENT_NAME": "push"}),
@@ -962,21 +791,17 @@ class TestAddAiLabel(unittest.TestCase):
         mock_print.assert_not_called()
 
     def test_forbidden_names_the_permission(self):
-        _repo, _issue, printed, _ = self._run(
-            [self.AI_SCOPE], add=_StubGithubException(403)
-        )
+        _, printed = self._run([self.AI_SCOPE], add=ApiError(403))
         warning = next(p for p in printed if "::warning::" in p)
         self.assertIn("pull-requests: write", warning)
 
     def test_other_api_errors_warn(self):
-        _repo, _issue, printed, _ = self._run(
-            [self.AI_SCOPE], get_label=_StubGithubException(500)
-        )
+        _, printed = self._run([self.AI_SCOPE], get=ApiError(500))
         warning = next(p for p in printed if "::warning::" in p)
         self.assertNotIn("pull-requests: write", warning)
 
     def test_any_other_error_warns(self):
-        _repo, _issue, printed, _ = self._run([self.AI_SCOPE], add=RuntimeError("boom"))
+        _, printed = self._run([self.AI_SCOPE], add=RuntimeError("boom"))
         self.assertIn("::warning::Unable to add the AI label: boom", printed)
 
     def test_missing_token_warns(self):
@@ -988,10 +813,6 @@ class TestAddAiLabel(unittest.TestCase):
             ),
             patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
             patch("action.context.get_pr_opener_tool", return_value=None),
-            patch.dict(
-                sys.modules,
-                {"github": MagicMock(GithubException=_StubGithubException)},
-            ),
             patch("builtins.print") as mock_print,
         ):
             publish.add_ai_label([self.AI_SCOPE])
@@ -1010,10 +831,6 @@ class TestAddAiLabel(unittest.TestCase):
             ),
             patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
             patch("action.context.get_pr_opener_tool", return_value=None),
-            patch.dict(
-                sys.modules,
-                {"github": MagicMock(GithubException=_StubGithubException)},
-            ),
             patch("builtins.print") as mock_print,
         ):
             publish.add_ai_label([self.AI_SCOPE])
@@ -1032,44 +849,3 @@ class TestAddAiLabel(unittest.TestCase):
         warning = mock_print.call_args[0][0]
         self.assertIn("::warning::AI tools found (Claude Code)", warning)
         self.assertIn("read-only", warning)
-
-    def test_a_missing_pygithub_warns(self):
-        with (
-            patch.dict(
-                os.environ, {"AI_LABEL": "true", "GITHUB_EVENT_NAME": "pull_request"}
-            ),
-            patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch("action.context.get_pr_opener_tool", return_value=None),
-            patch.dict(sys.modules, {"github": None}),
-            patch("builtins.print") as mock_print,
-        ):
-            publish.add_ai_label([self.AI_SCOPE])
-        self.assertIn("Unable to add the AI label", mock_print.call_args[0][0])
-
-
-class TestPrCommentApiUrl(unittest.TestCase):
-    """The PR comment goes to the same API host as every other call (GHES)."""
-
-    def test_comment_client_uses_github_api_url(self):
-        github_module = MagicMock()
-        pull_request = MagicMock()
-        pull_request.get_comments.return_value = []
-        github_module.Github.return_value.get_repo.return_value.get_issue.return_value = pull_request
-        with (
-            patch("action.inputs.PR_COMMENTS_ENABLED", True),
-            patch("action.publish.is_fork_pr_with_readonly_token", return_value=False),
-            patch("action.publish.get_pr_number", return_value=7),
-            patch.dict(
-                os.environ,
-                {
-                    "GITHUB_EVENT_NAME": "pull_request",
-                    "GITHUB_TOKEN": "t",
-                    "GITHUB_REPOSITORY": "o/r",
-                    "GITHUB_API_URL": "https://ghe.example.com/api/v3",
-                },
-            ),
-            patch.dict(sys.modules, {"github": github_module}),
-        ):
-            publish.add_pr_comments([fail_scope()])
-        _, kwargs = github_module.Github.call_args
-        self.assertEqual(kwargs["base_url"], "https://ghe.example.com/api/v3")

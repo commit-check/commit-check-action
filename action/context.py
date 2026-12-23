@@ -6,7 +6,7 @@ import subprocess
 import sys
 from typing import Any
 
-from action import escape, model
+from action import escape, github_api, model
 
 COMMIT_MESSAGE_DELIMITER = "\x00"
 
@@ -322,18 +322,15 @@ def get_messages_from_api() -> list[model.Commit]:
     token, repo = os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY")
     if not (number and token and repo) or total > API_COMMIT_LIMIT:
         return []
-    from github import Auth, Github  # type: ignore
-
-    api_url = os.getenv("GITHUB_API_URL", "https://api.github.com")
-    pull = (
-        Github(auth=Auth.Token(token), base_url=api_url).get_repo(repo).get_pull(number)
-    )
-    listed = list(pull.get_commits())
-    commits = [(c.sha, c.commit.message) for c in listed]
+    listed = github_api.Repository(token, repo).every(f"pulls/{number}/commits")
+    commits = [(c["sha"], c["commit"]["message"]) for c in listed]
     for c in listed:
-        author = c.commit.author
-        if author is not None:
-            API_AUTHORS[c.sha] = (author.name or "", author.email or "")
+        author = c["commit"].get("author")
+        if author:
+            API_AUTHORS[c["sha"]] = (
+                author.get("name") or "",
+                author.get("email") or "",
+            )
     # A force push after the event can leave the same count but other commits.
     head = get_pr_head_sha()
     if len(commits) != total or (head and commits[-1][0] != head):

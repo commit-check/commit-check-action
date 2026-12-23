@@ -24,6 +24,13 @@ jobs:
           fetch-depth: 0  # Required for merge-base checks
           # Nothing after checkout needs authenticated git.
           persist-credentials: false
+      # The action calls the API with the certificates the system has: a
+      # runner image whose own do not reach it stops the job here.
+      - name: Reach the API
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -c 'from action import github_api; github_api.repository().every("labels")'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # The install step must never run a pip.py or venv.py from the
       # checkout in place of pip or venv. If it did, these stop the job.
       - name: Plant pip.py and venv.py in the workspace
