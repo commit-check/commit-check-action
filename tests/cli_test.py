@@ -390,6 +390,7 @@ class TestRunCommitCheck(unittest.TestCase):
             patch("action.inputs.AUTHOR_EMAIL_ENABLED", False),
             patch("action.context.is_pr_event", return_value=True),
             patch("action.context.get_pr_title", return_value="feat: a feature"),
+            patch("action.context.get_pr_author_login", return_value="dependabot[bot]"),
             patch(
                 "action.cli.check_scope", return_value=pass_scope("PR title")
             ) as mock_scope,
@@ -397,8 +398,13 @@ class TestRunCommitCheck(unittest.TestCase):
         ):
             rc, _results = cli.run_commit_check()
         self.assertEqual(rc, 0)
+        # The CLI skips the length rule for a dependency bot, which it can
+        # only do when it is told who opened the pull request.
         mock_scope.assert_called_once_with(
-            "PR title", ["--pr-title"], input_text="feat: a feature"
+            "PR title",
+            ["--pr-title"],
+            input_text="feat: a feature",
+            env={"GIT_AUTHOR_NAME": "dependabot[bot]"},
         )
 
     def test_pr_title_failure_propagates(self):

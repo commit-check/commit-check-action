@@ -337,6 +337,12 @@ def config_notices(data: Any) -> list[str]:
     ]
 
 
+def pr_author_env() -> dict[str, str] | None:
+    """The pull request's author, handed to the CLI as git's author."""
+    login = context.get_pr_author_login()
+    return {"GIT_AUTHOR_NAME": login} if login else None
+
+
 def check_scope(
     label: str,
     args: list[str],
@@ -378,8 +384,7 @@ def run_description_check() -> list[model.ScopeResult]:
     git's author, so ``commit.ignore_authors`` skips a bot's description.
     """
     pr_body = context.get_pr_body() or ""
-    login = context.get_pr_author_login()
-    env = {"GIT_AUTHOR_NAME": login} if login else None
+    env = pr_author_env()
     if inputs.PR_BODY_AI_ATTRIBUTION_ENABLED:
         scope = check_scope(
             "PR description", ["--pr-body"], input_text=pr_body, env=env
@@ -434,8 +439,7 @@ def run_size_check() -> list[model.ScopeResult]:
     is reported. The pull request's author goes along as git's author, so
     ``commit.ignore_authors`` skips a bot's pull request.
     """
-    login = context.get_pr_author_login()
-    env = {"GIT_AUTHOR_NAME": login} if login else None
+    env = pr_author_env()
     base, head = context.get_pr_base_sha(), context.get_pr_head_sha()
     if base and head and context._rev_resolves(base) and context._rev_resolves(head):
         scope = check_scope(SIZE_LABEL, ["--pr-files", f"{base}...{head}"], env=env)
@@ -697,8 +701,16 @@ def run_commit_check() -> tuple[int, list[model.ScopeResult]]:
         if pr_title:
             # --pr-title runs the --message rules a one-line title can meet:
             # none needing a body (CC011), a sign-off (CC012) or an author
-            # (CC017), and its advice does not say to re-commit.
-            results.append(check_scope("PR title", ["--pr-title"], input_text=pr_title))
+            # (CC017), and its advice does not say to re-commit. The author
+            # goes along as for a commit: a dependency bot's title can be long.
+            results.append(
+                check_scope(
+                    "PR title",
+                    ["--pr-title"],
+                    input_text=pr_title,
+                    env=pr_author_env(),
+                )
+            )
 
     # ---- 2. PR description and size ---------------------------------------
     if context.is_pr_event():
