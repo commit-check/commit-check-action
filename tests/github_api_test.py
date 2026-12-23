@@ -1,5 +1,6 @@
 """The REST calls, made for real against a server on this machine."""
 
+import http.client
 import json
 import os
 import ssl
@@ -106,7 +107,7 @@ class TestRepository(unittest.TestCase):
 
     def test_a_rate_limit_is_told_from_a_missing_permission(self):
         for headers, message in (
-            ({"Retry-After": "60"}, "Forbidden"),
+            ({"Retry-After": "3600"}, "Forbidden"),
             ({"X-RateLimit-Remaining": "0"}, "Forbidden"),
             ({}, "API rate limit exceeded"),
         ):
@@ -140,6 +141,43 @@ class TestRepository(unittest.TestCase):
         ):
             self.repo.call("GET", "labels")
         self.assertEqual(urlopen.call_count, github_api.ATTEMPTS)
+
+    def test_every_try_is_a_new_request(self):
+        """``urlopen`` changes a request sent through a proxy: used again, the
+        third try would leave TLS and show the token."""
+        with (
+            patch("urllib.request.urlopen", side_effect=OSError("gone")) as urlopen,
+            self.assertRaises(OSError),
+        ):
+            self.repo.call("GET", "labels")
+        requests = {id(call.args[0]) for call in urlopen.call_args_list}
+        self.assertEqual(len(requests), github_api.ATTEMPTS)
+
+    def test_an_answer_that_breaks_off_is_tried_again(self):
+        broken = http.client.IncompleteRead(b"[")
+        with (
+            patch("urllib.request.urlopen", side_effect=broken) as urlopen,
+            self.assertRaises(http.client.IncompleteRead),
+        ):
+            self.repo.call("GET", "labels")
+        self.assertEqual(urlopen.call_count, github_api.ATTEMPTS)
+
+    def test_a_short_rate_limit_is_waited_out(self):
+        self._answers((429, {"Retry-After": "7"}, b""), (201, {}, {"id": 1}))
+        with patch("time.sleep") as sleep:
+            got = self.repo.call("POST", "issues/1/comments", {"body": "x"})
+        self.assertEqual(got, {"id": 1})
+        sleep.assert_called_once_with(7)
+
+    def test_a_long_or_second_rate_limit_is_raised(self):
+        for waits in (["3600"], ["7", "7"]):
+            with self.subTest(waits=waits):
+                self.server.seen.clear()
+                self._answers(*((403, {"Retry-After": w}, b"") for w in waits))
+                with self.assertRaises(github_api.ApiError) as cm:
+                    self.repo.call("GET", "labels")
+                self.assertTrue(cm.exception.rate_limited)
+                self.assertEqual(len(self.server.seen), len(waits))
 
     def test_a_redirect_does_not_get_the_token(self):
         self._answers((302, {"Location": f"{self.host}/elsewhere"}, b""), (200, {}, []))

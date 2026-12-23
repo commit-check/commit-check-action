@@ -4,6 +4,7 @@ A client library would bring some ten packages from PyPI into a step that
 holds the workflow's token; commit-check itself needs none.
 """
 
+import http.client
 import json
 import os
 import ssl
@@ -17,6 +18,9 @@ TIMEOUT = 15
 
 #: How often a call that can be repeated is tried when GitHub does not answer.
 ATTEMPTS = 3
+
+#: The longest wait GitHub may ask for, in seconds, that is worth it.
+MAX_WAIT = 60
 
 #: The most items GitHub lists on one page.
 PER_PAGE = 100
@@ -56,12 +60,20 @@ def _refusal(error: urllib.error.HTTPError) -> ApiError:
     """The ``ApiError`` for an error response, with its ``message`` if any."""
     try:
         data = json.loads(error.read())
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         data = None
     detail = str(data.get("message") or "") if isinstance(data, dict) else ""
     headers = error.headers
     limited = "Retry-After" in headers or headers.get("X-RateLimit-Remaining") == "0"
     return ApiError(error.code, detail, rate_limited=limited)
+
+
+def _asked_wait(error: urllib.error.HTTPError) -> int:
+    """The seconds a rate limit asks to wait, 0 if it does not say or is long."""
+    asked = error.headers.get("Retry-After") or ""
+    if error.code not in (403, 429) or not asked.isdecimal():
+        return 0
+    return int(asked) if int(asked) <= MAX_WAIT else 0
 
 
 class Repository:
@@ -77,10 +89,44 @@ class Repository:
 
         A server error or a lost connection is tried again, but not for a
         ``POST``: the first one may have gone through, and a second would
-        post the comment twice.
+        post the comment twice. A rate limit that asks for a short wait
+        refused the call, so any method is tried again after it.
 
         :raises ApiError: If GitHub answers with an error.
         :raises OSError: If it cannot be reached.
+        :raises http.client.HTTPException: If the answer breaks off.
+        """
+        attempts = 1 if method == "POST" else ATTEMPTS
+        waited = False
+        attempt = 1
+        while True:
+            try:
+                with urllib.request.urlopen(
+                    self._request(method, path, payload),
+                    timeout=TIMEOUT,
+                    context=_tls_context(),
+                ) as response:
+                    body = response.read()
+                return json.loads(body) if body else None
+            except urllib.error.HTTPError as e:
+                wait = _asked_wait(e)
+                if wait and not waited:
+                    waited = True
+                    time.sleep(wait)
+                    continue
+                if e.code < 500 or attempt == attempts:
+                    raise _refusal(e) from e
+            except (OSError, http.client.HTTPException):
+                if attempt == attempts:
+                    raise
+            time.sleep(attempt)
+            attempt += 1
+
+    def _request(self, method: str, path: str, payload: Any) -> urllib.request.Request:
+        """The request for one try, never used for a second one.
+
+        ``urlopen`` changes a request that goes through a proxy: sent again,
+        it would leave the encrypted connection, with the token in it.
         """
         request = urllib.request.Request(
             f"{self.url}/{path}",
@@ -94,22 +140,7 @@ class Repository:
         )
         # Not sent on to wherever a redirect points.
         request.add_unredirected_header("Authorization", f"Bearer {self._token}")
-        attempts = 1 if method == "POST" else ATTEMPTS
-        for attempt in range(1, attempts + 1):
-            try:
-                with urllib.request.urlopen(
-                    request, timeout=TIMEOUT, context=_tls_context()
-                ) as response:
-                    body = response.read()
-                return json.loads(body) if body else None
-            except urllib.error.HTTPError as e:
-                if e.code < 500 or attempt == attempts:
-                    raise _refusal(e) from e
-            except OSError:
-                if attempt == attempts:
-                    raise
-            time.sleep(attempt)
-        raise AssertionError("unreachable")  # pragma: no cover
+        return request
 
     def every(self, path: str) -> list[Any]:
         """Every item of a list, all pages of it."""
