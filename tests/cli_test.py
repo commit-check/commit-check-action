@@ -382,24 +382,37 @@ class TestRunCommitCheck(unittest.TestCase):
         self.assertEqual(len(results), 2)
 
     def test_pr_title_check_runs_when_enabled(self):
-        with (
-            patch("action.inputs.PR_TITLE_ENABLED", True),
-            patch("action.inputs.MESSAGE_ENABLED", False),
-            patch("action.inputs.BRANCH_ENABLED", False),
-            patch("action.inputs.AUTHOR_NAME_ENABLED", False),
-            patch("action.inputs.AUTHOR_EMAIL_ENABLED", False),
-            patch("action.context.is_pr_event", return_value=True),
-            patch("action.context.get_pr_title", return_value="feat: a feature"),
-            patch(
-                "action.cli.check_scope", return_value=pass_scope("PR title")
-            ) as mock_scope,
-            patch("action.cli.run_other_checks", return_value=[]),
+        # The CLI skips the length rule for a dependency bot, which it can
+        # only do when it is told who opened the pull request.
+        for login, env in (
+            ("dependabot[bot]", {"GIT_AUTHOR_NAME": "dependabot[bot]"}),
+            ("renovate[bot]", {"GIT_AUTHOR_NAME": "renovate[bot]"}),
+            ("release-app[bot]", None),
+            ("jane", None),
         ):
-            rc, _results = cli.run_commit_check()
-        self.assertEqual(rc, 0)
-        mock_scope.assert_called_once_with(
-            "PR title", ["--pr-title"], input_text="feat: a feature"
-        )
+            with (
+                self.subTest(login=login),
+                patch("action.inputs.PR_TITLE_ENABLED", True),
+                patch("action.inputs.MESSAGE_ENABLED", False),
+                patch("action.inputs.BRANCH_ENABLED", False),
+                patch("action.inputs.AUTHOR_NAME_ENABLED", False),
+                patch("action.inputs.AUTHOR_EMAIL_ENABLED", False),
+                patch("action.context.is_pr_event", return_value=True),
+                patch("action.context.get_pr_title", return_value="feat: a feature"),
+                patch("action.context.get_pr_author_login", return_value=login),
+                patch(
+                    "action.cli.check_scope", return_value=pass_scope("PR title")
+                ) as mock_scope,
+                patch("action.cli.run_other_checks", return_value=[]),
+            ):
+                rc, _results = cli.run_commit_check()
+                self.assertEqual(rc, 0)
+                mock_scope.assert_called_once_with(
+                    "PR title",
+                    ["--pr-title"],
+                    input_text="feat: a feature",
+                    env=env,
+                )
 
     def test_pr_title_failure_propagates(self):
         with (
