@@ -132,6 +132,7 @@ def _local_author(sha: str) -> tuple[str, str] | None:
             ["git", "show", "-s", "--format=%an%x1f%ae", sha],
             capture_output=True,
             encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except OSError:
@@ -242,6 +243,9 @@ def _messages_in_range(revision_range: str) -> list[model.Commit]:
         ["git", "log", COMMIT_LOG_FORMAT, "--reverse", revision_range],
         capture_output=True,
         encoding="utf-8",
+        # Git takes a message in any bytes. A strict decode raised on one
+        # commit, and then none of the pull request's commits were checked.
+        errors="replace",
         check=False,
     )
     if result.returncode == 0 and result.stdout:
