@@ -37,14 +37,14 @@ class TestMessageThatIsNotUtf8(unittest.TestCase):
 
             base = commit(b"chore: init\n")
             bad = commit(b"bad message\n", base)
-            latin1 = commit(b"fix: caf\xe9\n", bad)
+            latin1 = commit(b"fix: \xe9\n", bad)
             cwd = os.getcwd()
             os.chdir(repo)
             try:
                 found = context._messages_in_range(f"{base}..{latin1}")
             finally:
                 os.chdir(cwd)
-        self.assertEqual(found, [(bad, "bad message"), (latin1, "fix: caf\ufffd")])
+        self.assertEqual(found, [(bad, "bad message"), (latin1, "fix: \ufffd")])
 
 
 class TestParseCommitMessages(unittest.TestCase):
