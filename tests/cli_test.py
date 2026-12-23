@@ -1068,6 +1068,14 @@ class TestRunSizeCheck(unittest.TestCase):
         self.assertEqual(scopes, [])
         warn.assert_not_called()
 
+    def test_without_a_checkout_the_size_is_not_asked_about(self):
+        """No repository, no cchk.toml: the CLI would refuse --pr-files."""
+        self.rev_resolves.return_value = False
+        with patch("action.context.has_repository", return_value=False):
+            scopes, mock_run = self._run(stdout="")
+        self.assertEqual(scopes, [])
+        mock_run.assert_not_called()
+
     def test_with_no_cap_the_log_does_not_say_pr_files_was_requested(self):
         notice = (
             "--pr-files requested but none of max_changed_files, "

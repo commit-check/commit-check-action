@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from helpers import SHA_A, SHA_B
@@ -135,6 +136,26 @@ class TestGetPrTitle(unittest.TestCase):
         ):
             self.assertIsNone(context.get_pr_title())
         os.unlink(event_path)
+
+
+class TestHasRepository(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.folder = Path(folder.name).resolve()
+        os.chdir(self.folder)
+
+    def test_a_workspace_without_a_checkout_has_none(self):
+        self.assertFalse(context.has_repository())
+
+    def test_a_checkout_is_found_from_a_folder_inside_it(self):
+        # A worktree or submodule has a .git file, not a folder.
+        (self.folder / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+        inside = self.folder / "docs"
+        inside.mkdir()
+        os.chdir(inside)
+        self.assertTrue(context.has_repository())
 
 
 class TestIsMerge(unittest.TestCase):

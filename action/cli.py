@@ -444,7 +444,12 @@ def run_size_check() -> list[model.ScopeResult]:
     (``fetch-depth: 0``). With no cap set the CLI runs nothing and no scope
     is reported. The pull request's author goes along as git's author, so
     ``commit.ignore_authors`` skips a bot's pull request.
+
+    A workflow without ``actions/checkout`` has no ``cchk.toml`` to set a cap
+    in, and the CLI refuses ``--pr-files`` there, so it is not asked.
     """
+    if not context.has_repository():
+        return []
     env = pr_author_env()
     base, head = context.get_pr_base_sha(), context.get_pr_head_sha()
     if base and head and context._rev_resolves(base) and context._rev_resolves(head):

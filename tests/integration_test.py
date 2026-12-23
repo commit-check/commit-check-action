@@ -290,3 +290,18 @@ class TestFilesAgainstRealCommits(unittest.TestCase):
             [("skip", cli.FILES_NOT_IN_CLONE)],
         )
         self.assertIn("fetch-depth: 0", out.getvalue())
+
+
+class TestWorkflowWithoutCheckout(unittest.TestCase):
+    """A workflow that checks AI attribution alone needs no checkout."""
+
+    checks_the_size = True
+
+    def test_the_size_check_leaves_the_pull_request_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(folder)
+            with patch("action.context.get_pr_event", return_value={}):
+                scopes = cli.run_size_check()
+            os.chdir(pathlib.Path(__file__).parent)
+        self.assertEqual(scopes, [])
