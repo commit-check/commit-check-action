@@ -5,11 +5,15 @@ holds the workflow's token; commit-check itself needs none.
 """
 
 import http.client
+import importlib.machinery
+import importlib.util
 import ipaddress
 import json
 import os
 import socket
 import ssl
+import sys
+import sysconfig
 import time
 import urllib.error
 import urllib.parse
@@ -44,6 +48,24 @@ class ApiError(Exception):
         self.rate_limited = rate_limited or "rate limit" in detail.lower()
 
 
+def _from_pip(name: str) -> Any:
+    """A module that pip bundles, from the pip installed beside this Python.
+
+    A plain import would look in the directory of ``main.py`` first, and take
+    a ``pip.py`` that lies there.
+
+    :raises ImportError: If there is no pip, or it bundles no such module.
+    """
+    installed = [sysconfig.get_path("purelib")]
+    spec = importlib.machinery.PathFinder.find_spec("pip", installed)
+    if spec is None or spec.loader is None:
+        raise ImportError("pip is not installed")
+    if getattr(sys.modules.get("pip"), "__file__", None) != spec.origin:
+        sys.modules["pip"] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules["pip"])
+    return importlib.import_module(f"pip._vendor.{name}")
+
+
 def _tls_context() -> ssl.SSLContext:
     """The system's certificates, pip's, and a company's own.
 
@@ -54,9 +76,7 @@ def _tls_context() -> ssl.SSLContext:
     """
     tls = ssl.create_default_context()
     try:
-        from pip._vendor import certifi
-
-        tls.load_verify_locations(cafile=certifi.where())
+        tls.load_verify_locations(cafile=_from_pip("certifi").where())
     except (ImportError, OSError):
         pass  # The system's certificates are enough on most runners.
     extra = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE")
@@ -122,12 +142,11 @@ class _ConnectionThroughTlsProxy(http.client.HTTPSConnection):
         self._target = urllib.parse.urlsplit(f"//{host}").hostname
 
     def connect(self) -> None:
-        from pip._vendor.urllib3.util.ssltransport import SSLTransport
-
+        layered = _from_pip("urllib3.util.ssltransport").SSLTransport
         plain = socket.create_connection((self.host, self.port), self.timeout)
         self.sock = self._tls.wrap_socket(plain, server_hostname=self.host)
         self._tunnel()  # type: ignore[attr-defined]
-        self.sock = SSLTransport(self.sock, self._tls, server_hostname=self._target)
+        self.sock = layered(self.sock, self._tls, server_hostname=self._target)
 
 
 class _Https(urllib.request.HTTPSHandler):

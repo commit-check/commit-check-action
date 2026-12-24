@@ -6,6 +6,8 @@ import io
 import json
 import os
 import ssl
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -13,8 +15,6 @@ import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import MagicMock, patch
-
-from pip._vendor import certifi
 
 from action import github_api
 
@@ -295,14 +295,51 @@ class TestProxy(unittest.TestCase):
         with (
             patch("socket.create_connection") as dial,
             patch.object(connection, "_tunnel"),
-            patch("pip._vendor.urllib3.util.ssltransport.SSLTransport") as inner,
+            patch.object(github_api, "_from_pip") as from_pip,
         ):
             connection.connect()
+        from_pip.assert_called_once_with("urllib3.util.ssltransport")
+        inner = from_pip().SSLTransport
         dial.assert_called_once_with(("proxy.local", 443), 1)
         outer = tls.wrap_socket
         outer.assert_called_once_with(dial(), server_hostname="proxy.local")
         inner.assert_called_once_with(outer(), tls, server_hostname="api.github.com")
         self.assertIs(connection.sock, inner())
+
+
+class TestFromPip(unittest.TestCase):
+    """What pip bundles, from the installed pip alone."""
+
+    def test_what_the_action_uses_is_there(self):
+        self.assertTrue(os.path.isfile(github_api._from_pip("certifi").where()))
+        transport = github_api._from_pip("urllib3.util.ssltransport")
+        self.assertTrue(callable(transport.SSLTransport))
+
+    def test_a_pip_py_in_the_way_is_not_run(self):
+        root = os.path.dirname(os.path.dirname(github_api.__file__))
+        code = (
+            f"import sys; sys.path[:0] = [sys.argv[1], {root!r}]\n"
+            "from action import github_api\n"
+            "print(github_api._from_pip('certifi').where())"
+        )
+        with tempfile.TemporaryDirectory() as planted:
+            with open(os.path.join(planted, "pip.py"), "w", encoding="utf-8") as f:
+                f.write("raise SystemExit('the planted pip.py ran')")
+            ran = subprocess.run(
+                [sys.executable, "-c", code, planted],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertTrue(ran.stdout.strip(), ran.stderr)
+
+    def test_no_pip(self):
+        with (
+            patch("sysconfig.get_path", return_value="/nowhere"),
+            self.assertRaises(ImportError),
+        ):
+            github_api._from_pip("certifi")
 
 
 class TestTlsContext(unittest.TestCase):
@@ -322,10 +359,11 @@ class TestTlsContext(unittest.TestCase):
 
     def test_the_list_of_pip_is_read(self):
         """For a Python that comes without certificates."""
-        self.assertEqual(self._loaded(), [{"cafile": certifi.where()}])
+        bundled = github_api._from_pip("certifi").where()
+        self.assertEqual(self._loaded(), [{"cafile": bundled}])
 
     def test_a_pip_without_a_list_is_no_error(self):
-        with patch.dict("sys.modules", {"pip._vendor": None}):
+        with patch.object(github_api, "_from_pip", side_effect=ImportError):
             self.assertEqual(self._loaded(), [])
 
     def test_the_company_bundle_is_a_file_or_a_folder(self):
