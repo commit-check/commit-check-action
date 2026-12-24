@@ -75,6 +75,10 @@ runs:
         # Platform-specific settings
         if [[ "$RUNNER_OS" == "Windows" ]]; then
           PYTHON_CMD="python"
+          # Windows looks for a program in the current directory, the caller's
+          # checkout, before PATH: without this a commit-check.exe or git.exe
+          # at the repository root would run with this step's GITHUB_TOKEN.
+          export NoDefaultCurrentDirectoryInExePath=1
         else
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             # https://github.com/pypa/setuptools/issues/3269

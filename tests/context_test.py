@@ -17,6 +17,35 @@ from action import context
 TWO_COMMITS_LOG = f"{SHA_A}\x00fix: first\n\x00\n{SHA_B}\x00feat: second\n\x00"
 
 
+class TestMessageThatIsNotUtf8(unittest.TestCase):
+    def test_it_does_not_hide_the_other_commits(self):
+        """Git takes a message in any bytes; one such commit used to leave
+        every commit of the pull request unchecked."""
+        run = functools.partial(subprocess.run, check=True, capture_output=True)
+        with tempfile.TemporaryDirectory() as repo:
+            git = ["git", "-C", repo]
+            run([*git, "init", "-q"])
+            who = "T <t@example.com> 1700000000 +0000"
+            tree = run([*git, "mktree"], input=b"").stdout.decode().strip()
+
+            def commit(message: bytes, *parents: str) -> str:
+                head = f"tree {tree}\n" + "".join(f"parent {p}\n" for p in parents)
+                raw = f"{head}author {who}\ncommitter {who}\n\n".encode() + message
+                write = [*git, "hash-object", "-t", "commit", "-w", "--stdin"]
+                return run(write, input=raw).stdout.decode().strip()
+
+            base = commit(b"chore: init\n")
+            bad = commit(b"bad message\n", base)
+            latin1 = commit(b"fix: \xe9\n", bad)
+            cwd = os.getcwd()
+            os.chdir(repo)
+            try:
+                found = context._messages_in_range(f"{base}..{latin1}")
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(found, [(bad, "bad message"), (latin1, "fix: \ufffd")])
+
+
 class TestParseCommitMessages(unittest.TestCase):
     def test_splits_messages_and_trims_surrounding_newlines(self):
         result = context.parse_commit_messages(
