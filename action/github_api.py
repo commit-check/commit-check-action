@@ -5,22 +5,26 @@ holds the workflow's token; commit-check itself needs none.
 """
 
 import http.client
+import ipaddress
 import json
 import os
+import socket
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
 #: Seconds one call may take.
 TIMEOUT = 15
 
-#: How often a call that can be repeated is tried when GitHub does not answer.
-ATTEMPTS = 3
+#: How often a call is tried when GitHub does not answer it.
+ATTEMPTS = 11
 
-#: The longest wait GitHub may ask for, in seconds, that is worth it.
-MAX_WAIT = 60
+#: Seconds to wait when GitHub reports a secondary rate limit without saying
+#: how long it lasts.
+SECONDARY_LIMIT_WAIT = 60
 
 #: The most items GitHub lists on one page.
 PER_PAGE = 100
@@ -41,19 +45,146 @@ class ApiError(Exception):
 
 
 def _tls_context() -> ssl.SSLContext:
-    """The system's certificates, and those ``REQUESTS_CA_BUNDLE`` names.
+    """The system's certificates, pip's, and a company's own.
 
-    A runner behind a company proxy or on GitHub Enterprise Server names its
-    own authority there; pip reads the same variable.
+    A Python can come without any (the installer from python.org on macOS
+    does), so pip's list is read too: pip has just used it to install
+    commit-check. A runner behind a company proxy or on GitHub Enterprise
+    Server names its own authority in one of the two variables pip reads.
     """
     tls = ssl.create_default_context()
-    extra = os.getenv("REQUESTS_CA_BUNDLE")
+    try:
+        from pip._vendor import certifi
+
+        tls.load_verify_locations(cafile=certifi.where())
+    except (ImportError, OSError):
+        pass  # The system's certificates are enough on most runners.
+    extra = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE")
     if extra:
         folder = os.path.isdir(extra)
         tls.load_verify_locations(
             cafile=None if folder else extra, capath=extra if folder else None
         )
     return tls
+
+
+def _in_no_proxy_network(host: str) -> bool:
+    """Whether ``NO_PROXY`` names a network, as in ``10.0.0.0/8``, with *host*.
+
+    ``urllib`` reads names and single addresses there, but no networks.
+    """
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    for entry in urllib.request.getproxies().get("no", "").split(","):
+        try:
+            if "/" in entry and address in ipaddress.ip_network(entry.strip(), False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _proxy(url: str) -> str:
+    """The proxy the environment names for *url*, with its port, or ``""``."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    if urllib.request.proxy_bypass(host) or _in_no_proxy_network(host):
+        return ""
+    proxies = urllib.request.getproxies()
+    proxy = proxies.get(parts.scheme) or proxies.get("all") or ""
+    if not proxy:
+        return ""
+    if "://" not in proxy:
+        proxy = f"http://{proxy}"
+    named = urllib.parse.urlsplit(proxy)
+    if named.port is None:
+        # urllib would take the port of the URL it calls, not of the proxy.
+        port = 443 if named.scheme == "https" else 80
+        proxy = f"{named.scheme}://{named.netloc.rstrip(':')}:{port}"
+    return proxy
+
+
+class _ConnectionThroughTlsProxy(http.client.HTTPSConnection):
+    """A connection to GitHub through a proxy that itself speaks TLS.
+
+    ``http.client`` talks to every proxy in plain text, and ``ssl`` cannot
+    put one TLS connection inside another; the urllib3 in pip can.
+    """
+
+    def __init__(self, *args: Any, context: ssl.SSLContext, **kwargs: Any) -> None:
+        super().__init__(*args, context=context, **kwargs)
+        self._tls = context
+
+    def set_tunnel(self, host: str, *args: Any, **kwargs: Any) -> None:
+        super().set_tunnel(host, *args, **kwargs)
+        self._target = urllib.parse.urlsplit(f"//{host}").hostname
+
+    def connect(self) -> None:
+        from pip._vendor.urllib3.util.ssltransport import SSLTransport
+
+        plain = socket.create_connection((self.host, self.port), self.timeout)
+        self.sock = self._tls.wrap_socket(plain, server_hostname=self.host)
+        self._tunnel()  # type: ignore[attr-defined]
+        self.sock = SSLTransport(self.sock, self._tls, server_hostname=self._target)
+
+
+class _Https(urllib.request.HTTPSHandler):
+    """``https`` calls, also through a proxy that speaks TLS."""
+
+    def __init__(self, tls: ssl.SSLContext, proxy: str) -> None:
+        super().__init__(context=tls)
+        self._tls = tls
+        self._tls_proxy = proxy.startswith("https://")
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        if self._tls_proxy and not req.has_proxy():  # In a tunnel, that is.
+            return self.do_open(_ConnectionThroughTlsProxy, req, context=self._tls)  # type: ignore[arg-type]
+        return super().https_open(req)
+
+
+class _Moved(urllib.request.HTTPRedirectHandler):
+    """Follow a repository that was renamed: the same call, at its new URL.
+
+    ``urllib`` would repeat a ``POST`` as a ``GET``. A redirect to another
+    host is refused, for the token must not go there.
+    """
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        old, new = map(urllib.parse.urlsplit, (req.full_url, newurl))
+        if code not in (301, 307, 308) or old[:2] != new[:2]:
+            return None
+        return _request(
+            req.get_method(), newurl, req.data, req.unredirected_hdrs["Authorization"]
+        )
+
+
+def _request(
+    method: str, url: str, data: Any, authorization: str
+) -> urllib.request.Request:
+    """The request for one try, never used for a second one: ``urllib``
+    changes a request that goes through a proxy."""
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "User-Agent": "commit-check-action",
+        },
+        method=method,
+    )
+    request.add_unredirected_header("Authorization", authorization)
+    return request
 
 
 def _refusal(error: urllib.error.HTTPError) -> ApiError:
@@ -63,17 +194,24 @@ def _refusal(error: urllib.error.HTTPError) -> ApiError:
     except (OSError, ValueError, http.client.HTTPException):
         data = None
     detail = str(data.get("message") or "") if isinstance(data, dict) else ""
-    headers = error.headers
-    limited = "Retry-After" in headers or headers.get("X-RateLimit-Remaining") == "0"
-    return ApiError(error.code, detail, rate_limited=limited)
+    return ApiError(error.code, detail, rate_limited="Retry-After" in error.headers)
 
 
-def _asked_wait(error: urllib.error.HTTPError) -> int:
-    """The seconds a rate limit asks to wait, 0 if it does not say or is long."""
+def _limit_wait(error: urllib.error.HTTPError, detail: str) -> int:
+    """The seconds until a rate limit is over, 0 if *error* is not one."""
     asked = error.headers.get("Retry-After") or ""
-    if error.code not in (403, 429) or not asked.isdecimal():
+    if asked.isdecimal() and error.code in (403, 429, 503):
+        return int(asked)
+    if error.code not in (403, 429):
         return 0
-    return int(asked) if int(asked) <= MAX_WAIT else 0
+    said = detail.lower()
+    if said.startswith("api rate limit exceeded"):
+        reset = error.headers.get("X-RateLimit-Reset") or ""
+        left = int(reset) - int(time.time()) if reset.isdecimal() else 0
+        return max(left, 0) + 1
+    if "secondary rate limit" in said or "abuse detection" in said:
+        return SECONDARY_LIMIT_WAIT
+    return 0
 
 
 class Repository:
@@ -87,69 +225,63 @@ class Repository:
     def call(self, method: str, path: str, payload: Any = None) -> Any:
         """Make one call and return the decoded answer, ``None`` for an empty one.
 
-        A server error or a lost connection is tried again, but not for a
-        ``POST``: the first one may have gone through, and a second would
-        post the comment twice. A rate limit that asks for a short wait
-        refused the call, so any method is tried again after it.
-
         :raises ApiError: If GitHub answers with an error.
         :raises OSError: If it cannot be reached.
         :raises http.client.HTTPException: If the answer breaks off.
         """
-        attempts = 1 if method == "POST" else ATTEMPTS
-        waited = False
+        return self.exchange(method, path, payload)[0]
+
+    def exchange(self, method: str, path: str, payload: Any = None) -> tuple[Any, str]:
+        """Make one call; return the decoded answer and its ``Link`` header.
+
+        A server error or a lost connection is tried again. So is a call over
+        the rate limit, once the time GitHub names has passed. A comment whose
+        first try did get through is then there twice; the next run deletes
+        the older one.
+        """
+        url = f"{self.url}/{path}"
+        data = None if payload is None else json.dumps(payload).encode()
+        tls, proxy = _tls_context(), _proxy(url)
+        proxies = {url.partition(":")[0]: proxy} if proxy else {}
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler(proxies), _Https(tls, proxy), _Moved()
+        )
         attempt = 1
         while True:
+            wait = 1
+            request = _request(method, url, data, f"Bearer {self._token}")
             try:
-                with urllib.request.urlopen(
-                    self._request(method, path, payload),
-                    timeout=TIMEOUT,
-                    context=_tls_context(),
-                ) as response:
+                with opener.open(request, timeout=TIMEOUT) as response:
                     body = response.read()
-                return json.loads(body) if body else None
+                    link = response.headers.get("Link") or ""
+                return (json.loads(body) if body else None), link
             except urllib.error.HTTPError as e:
-                wait = _asked_wait(e)
-                if wait and not waited:
-                    waited = True
-                    time.sleep(wait)
-                    continue
-                if e.code < 500 or attempt == attempts:
-                    raise _refusal(e) from e
+                refusal = _refusal(e)
+                limit = _limit_wait(e, refusal.detail)
+                if attempt == ATTEMPTS or not (limit or e.code >= 500):
+                    raise refusal from e
+                if limit:
+                    wait = limit
+                    print(
+                        f"GitHub's rate limit is reached: waiting {wait} s.", flush=True
+                    )
             except (OSError, http.client.HTTPException):
-                if attempt == attempts:
+                if attempt == ATTEMPTS:
                     raise
-            time.sleep(attempt)
+            time.sleep(wait)
             attempt += 1
-
-    def _request(self, method: str, path: str, payload: Any) -> urllib.request.Request:
-        """The request for one try, never used for a second one.
-
-        ``urlopen`` changes a request that goes through a proxy: sent again,
-        it would leave the encrypted connection, with the token in it.
-        """
-        request = urllib.request.Request(
-            f"{self.url}/{path}",
-            data=None if payload is None else json.dumps(payload).encode(),
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Content-Type": "application/json",
-                "User-Agent": "commit-check-action",
-            },
-            method=method,
-        )
-        # Not sent on to wherever a redirect points.
-        request.add_unredirected_header("Authorization", f"Bearer {self._token}")
-        return request
 
     def every(self, path: str) -> list[Any]:
         """Every item of a list, all pages of it."""
         items: list[Any] = []
         page = 1
         while True:
-            found = self.call("GET", f"{path}?per_page={PER_PAGE}&page={page}")
+            found, link = self.exchange(
+                "GET", f"{path}?per_page={PER_PAGE}&page={page}"
+            )
             items.extend(found)
-            if len(found) < PER_PAGE:
+            # A page can be short and still not be the last.
+            if 'rel="next"' not in link:
                 return items
             page += 1
 

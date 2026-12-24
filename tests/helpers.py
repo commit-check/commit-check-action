@@ -199,16 +199,16 @@ class FakeApi:
     def installed(self):
         """Put this in place of the real calls."""
 
-        def call(repository, method, path, payload=None):
+        def exchange(repository, method, path, payload=None):
             self.url = repository.url
             path = path.partition("?")[0]
             self.calls.append((method, path, payload))
             answer = self.answers.get((method, path), [] if method == "GET" else None)
             if isinstance(answer, BaseException):
                 raise answer
-            return answer
+            return answer, ""
 
-        return patch.object(github_api.Repository, "call", call)
+        return patch.object(github_api.Repository, "exchange", exchange)
 
     def made(self, method):
         """The calls of one method, as ``(path, payload)``."""
