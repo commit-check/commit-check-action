@@ -32,6 +32,15 @@ jobs:
           for name in pip venv; do
             echo 'raise SystemExit("a workspace module ran in place of pip or venv")' > "$name.py"
           done
+      # Nor may the checks run a program from the checkout in place of the one
+      # on PATH. where.exe stands in: it fails on their arguments.
+      - name: Plant commit-check.exe and git.exe in the workspace
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for name in commit-check git; do
+            cp "$SYSTEMROOT/System32/where.exe" "$name.exe"
+          done
       - uses: ./ # self test
         with:
           message: true
