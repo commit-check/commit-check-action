@@ -271,6 +271,13 @@ class TestAddPrComments(unittest.TestCase):
         api = self._run(current)
         self.assertEqual([method for method, *_ in api.calls], ["GET"])
 
+    def test_an_older_copy_is_deleted_also_when_the_newest_is_up_to_date(self):
+        current = own_comment(2, "")
+        current["body"] = render.render_pr_comment([fail_scope()])
+        api = self._run(own_comment(1, "older report"), current)
+        self.assertEqual(api.made("DELETE"), [("issues/comments/1", None)])
+        self.assertEqual(api.made("PATCH"), [])
+
     def test_the_newest_report_is_updated_and_older_ones_deleted(self):
         """Duplicates (two runs racing to create the first comment, say)
         collapse into the newest one."""

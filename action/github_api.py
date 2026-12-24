@@ -4,6 +4,7 @@ A client library would bring some ten packages from PyPI into a step that
 holds the workflow's token; commit-check itself needs none.
 """
 
+import email.utils
 import http.client
 import importlib.machinery
 import importlib.util
@@ -109,8 +110,10 @@ def _in_no_proxy_network(host: str) -> bool:
 def _proxy(url: str) -> str:
     """The proxy the environment names for *url*, with its port, or ``""``."""
     parts = urllib.parse.urlsplit(url)
-    host = parts.hostname or ""
-    if urllib.request.proxy_bypass(host) or _in_no_proxy_network(host):
+    # An entry of NO_PROXY can name a port too, hence the whole address.
+    if urllib.request.proxy_bypass(parts.netloc) or _in_no_proxy_network(
+        parts.hostname or ""
+    ):
         return ""
     proxies = urllib.request.getproxies()
     proxy = proxies.get(parts.scheme) or proxies.get("all") or ""
@@ -119,11 +122,12 @@ def _proxy(url: str) -> str:
     if "://" not in proxy:
         proxy = f"http://{proxy}"
     named = urllib.parse.urlsplit(proxy)
+    address = named.netloc
     if named.port is None:
         # urllib would take the port of the URL it calls, not of the proxy.
         port = 443 if named.scheme == "https" else 80
-        proxy = f"{named.scheme}://{named.netloc.rstrip(':')}:{port}"
-    return proxy
+        address = f"{address.rstrip(':')}:{port}"
+    return f"{named.scheme}://{address}"
 
 
 class _ConnectionThroughTlsProxy(http.client.HTTPSConnection):
@@ -216,11 +220,22 @@ def _refusal(error: urllib.error.HTTPError) -> ApiError:
     return ApiError(error.code, detail, rate_limited="Retry-After" in error.headers)
 
 
+def _seconds(retry_after: str) -> int | None:
+    """The wait a ``Retry-After`` header asks for: seconds, or a date."""
+    if retry_after.isdecimal():
+        return int(retry_after)
+    try:
+        date = email.utils.parsedate_to_datetime(retry_after)
+    except ValueError:
+        return None
+    return int(date.timestamp()) - int(time.time())
+
+
 def _limit_wait(error: urllib.error.HTTPError, detail: str) -> int:
     """The seconds until a rate limit is over, 0 if *error* is not one."""
-    asked = error.headers.get("Retry-After") or ""
-    if asked.isdecimal() and error.code in (403, 429, 503):
-        return int(asked)
+    asked = _seconds(error.headers.get("Retry-After") or "")
+    if asked is not None and error.code in (403, 429, 503):
+        return max(asked, 1)
     if error.code not in (403, 429):
         return 0
     said = detail.lower()

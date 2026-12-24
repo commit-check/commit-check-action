@@ -204,11 +204,13 @@ def add_pr_comments(results: list[model.ScopeResult]) -> int:
         if target is not None:
             if target["body"] == pr_comment_body:
                 print(f"PR comment already up-to-date for PR #{pr_number}.")
-                return model.exit_code_for(results)
-            print(f"Updating the last comment on PR #{pr_number}.")
-            repo.call(
-                "PATCH", f"issues/comments/{target['id']}", {"body": pr_comment_body}
-            )
+            else:
+                print(f"Updating the last comment on PR #{pr_number}.")
+                repo.call(
+                    "PATCH",
+                    f"issues/comments/{target['id']}",
+                    {"body": pr_comment_body},
+                )
             posted = True
             for comment in stale:
                 print(f"Deleting an old comment on PR #{pr_number}.")

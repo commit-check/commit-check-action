@@ -1,6 +1,7 @@
 """The REST calls, made for real against a server on this machine."""
 
 import contextlib
+import email.utils
 import http.client
 import io
 import json
@@ -185,6 +186,19 @@ class TestRepository(unittest.TestCase):
         primary = {"message": "API rate limit exceeded for installation."}
         for status, headers, body, wait in (
             (429, {"Retry-After": "7"}, b"", 7),
+            (403, {"Retry-After": "0"}, b"", 1),
+            (
+                429,
+                {"Retry-After": email.utils.formatdate(now + 7, usegmt=True)},
+                b"",
+                7,
+            ),
+            (
+                503,
+                {"Retry-After": email.utils.formatdate(now - 7, usegmt=True)},
+                b"",
+                1,
+            ),
             (403, {"X-RateLimit-Reset": str(now + 900)}, primary, 901),
             (403, {"X-RateLimit-Reset": str(now - 5)}, primary, 1),
             (403, {}, primary, 1),
@@ -243,6 +257,7 @@ class TestProxy(unittest.TestCase):
             ("https://proxy.local", "https://proxy.local:443"),
             ("proxy.local:3128", "http://proxy.local:3128"),
             ("http://me:pw@proxy.local:8080", "http://me:pw@proxy.local:8080"),
+            ("HTTPS://proxy.local:8443", "https://proxy.local:8443"),
         ):
             with self.subTest(named=named):
                 self.assertEqual(self._proxy(HTTPS_PROXY=named), used)
@@ -261,6 +276,8 @@ class TestProxy(unittest.TestCase):
         ghes = "https://10.1.2.3/api/v3"
         for url, listed, proxied in (
             ("https://ghes.corp/api/v3", ".corp", False),
+            ("https://ghes.corp:8443/api/v3", "ghes.corp:8443", False),
+            ("https://ghes.corp:8443/api/v3", "ghes.corp:9443", True),
             (ghes, "x.corp, 10.0.0.0/8", False),
             (ghes, "192.168.0.0/16,nonsense/8", True),
             ("https://api.github.com", "10.0.0.0/8", True),
