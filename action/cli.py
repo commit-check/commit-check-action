@@ -469,14 +469,12 @@ def run_size_check() -> list[model.ScopeResult]:
     if not _size_cap_is_set():
         return []
     # Why the range could not be read, asked of an empty one: only the error
-    # and the list of checks are read, never a verdict.
+    # is read, never a verdict.
     probe = check_scope(SIZE_LABEL, ["--pr-files", "HEAD...HEAD"], env=env)
     if probe.raw_text:
         # The CLI could not run, e.g. on a cchk.toml it cannot read: its
         # error says more than a checkout warning would.
         return [probe]
-    if not probe.checks:
-        return []
     context.warn_shallow_checkout(
         "The checkout lacks the pull request's base or head commit",
         "its size was not checked",
