@@ -434,6 +434,18 @@ def skipped_size_scope(reason: str) -> model.ScopeResult:
     )
 
 
+def _size_cap_is_set() -> bool:
+    """Whether the config sets a cap on the pull request's size.
+
+    ``--print-config`` lists the rules in force and needs no repository. A
+    config it cannot read counts as set, so that its error gets reported.
+    """
+    _rc, config, _raw = run_check_json(["--print-config"])
+    if not isinstance(config, dict):
+        return True
+    return any(r.get("rule_id") in SIZE_RULE_IDS for r in config.get("rules", []))
+
+
 def run_size_check() -> list[model.ScopeResult]:
     """Check how many files and lines the pull request changes (CC504, CC505).
 
@@ -444,21 +456,25 @@ def run_size_check() -> list[model.ScopeResult]:
     (``fetch-depth: 0``). With no cap set the CLI runs nothing and no scope
     is reported. The pull request's author goes along as git's author, so
     ``commit.ignore_authors`` skips a bot's pull request.
+
+    The CLI refuses ``--pr-files`` where git cannot read a repository: no
+    ``actions/checkout``, or one a container job does not own. With no cap
+    set that is no error, so the config is asked first.
     """
     env = pr_author_env()
     base, head = context.get_pr_base_sha(), context.get_pr_head_sha()
     if base and head and context._rev_resolves(base) and context._rev_resolves(head):
         scope = check_scope(SIZE_LABEL, ["--pr-files", f"{base}...{head}"], env=env)
         return [scope] if scope.checks or scope.raw_text else []
-    # Whether a cap is set at all, asked of an empty range: only the list of
-    # checks is read, never a verdict.
+    if not _size_cap_is_set():
+        return []
+    # Why the range could not be read, asked of an empty one: only the error
+    # is read, never a verdict.
     probe = check_scope(SIZE_LABEL, ["--pr-files", "HEAD...HEAD"], env=env)
     if probe.raw_text:
         # The CLI could not run, e.g. on a cchk.toml it cannot read: its
         # error says more than a checkout warning would.
         return [probe]
-    if not probe.checks:
-        return []
     context.warn_shallow_checkout(
         "The checkout lacks the pull request's base or head commit",
         "its size was not checked",

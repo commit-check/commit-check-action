@@ -1024,6 +1024,10 @@ class TestRunSizeCheck(unittest.TestCase):
         self.rev_resolves = resolves.start()
         self.addCleanup(resolves.stop)
 
+        cap = patch("action.cli._size_cap_is_set", return_value=True)
+        self.cap_is_set = cap.start()
+        self.addCleanup(cap.stop)
+
     def _run(self, *checks, stdout=None):
         mock_result = MagicMock(
             returncode=1 if any(c["status"] == "fail" for c in checks) else 0,
@@ -1061,12 +1065,15 @@ class TestRunSizeCheck(unittest.TestCase):
         self.assertEqual(scope.checks[0]["reason"], cli.SIZE_NOT_IN_CLONE)
         warn.assert_called_once()
 
-    def test_a_shallow_clone_without_a_cap_reports_nothing(self):
+    def test_a_range_out_of_reach_without_a_cap_reports_nothing(self):
+        """A shallow clone, or no repository, where the CLI refuses --pr-files."""
         self.rev_resolves.return_value = False
+        self.cap_is_set.return_value = False
         with patch("action.context.warn_shallow_checkout") as warn:
-            scopes, _ = self._run(stdout=json.dumps({"status": "skip", "checks": []}))
+            scopes, mock_run = self._run(stdout="")
         self.assertEqual(scopes, [])
         warn.assert_not_called()
+        mock_run.assert_not_called()
 
     def test_with_no_cap_the_log_does_not_say_pr_files_was_requested(self):
         notice = (
