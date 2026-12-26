@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any
 
 from action import escape, model
@@ -106,17 +105,6 @@ def _rev_resolves(rev: str) -> bool:
     except OSError:
         return False
     return result.returncode == 0
-
-
-def has_repository() -> bool:
-    """Whether the workflow checked a repository out where the Action runs.
-
-    Looks for ``.git`` instead of asking git, which also fails on a checkout
-    it refuses to read (dubious ownership): that one is there, and its error
-    has to be reported.
-    """
-    cwd = Path.cwd()
-    return any((folder / ".git").exists() for folder in (cwd, *cwd.parents))
 
 
 def _is_merge(sha: str) -> bool:

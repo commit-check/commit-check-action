@@ -292,16 +292,42 @@ class TestFilesAgainstRealCommits(unittest.TestCase):
         self.assertIn("fetch-depth: 0", out.getvalue())
 
 
-class TestWorkflowWithoutCheckout(unittest.TestCase):
-    """A workflow that checks AI attribution alone needs no checkout."""
+class TestSizeCheckWithoutARepository(unittest.TestCase):
+    """No ``actions/checkout``, or a checkout git refuses to read."""
 
     checks_the_size = True
 
-    def test_the_size_check_leaves_the_pull_request_alone(self):
-        with tempfile.TemporaryDirectory() as folder:
-            self.addCleanup(os.chdir, os.getcwd())
-            os.chdir(folder)
-            with patch("action.context.get_pr_event", return_value={}):
-                scopes = cli.run_size_check()
-            os.chdir(pathlib.Path(__file__).parent)
-        self.assertEqual(scopes, [])
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        # Git must not find a repository above, wherever TMPDIR points.
+        above = os.path.dirname(os.path.realpath(folder.name))
+        ceiling = patch.dict(os.environ, GIT_CEILING_DIRECTORIES=above)
+        ceiling.start()
+        self.addCleanup(ceiling.stop)
+        event = patch("action.context.get_pr_event", return_value={})
+        event.start()
+        self.addCleanup(event.stop)
+
+    def _size_check(self, config: str | None = None):
+        if config is not None:
+            pathlib.Path("cchk.toml").write_text(config, encoding="utf-8")
+        with patch("sys.stderr", io.StringIO()):
+            return cli.run_size_check()
+
+    def test_with_no_config_nothing_is_reported(self):
+        self.assertEqual(self._size_check(), [])
+
+    def test_with_no_cap_nothing_is_reported(self):
+        self.assertEqual(self._size_check('[commit]\nai_attribution = "forbid"\n'), [])
+
+    def test_a_cap_that_cannot_be_checked_is_an_error(self):
+        [scope] = self._size_check("[pull_request]\nmax_changed_lines = 500\n")
+        self.assertEqual(scope.status, "fail")
+        self.assertIn("cannot read a repository", scope.raw_text)
+
+    def test_a_config_that_cannot_be_read_is_an_error(self):
+        [scope] = self._size_check("[pull_request\n")
+        self.assertEqual(scope.status, "fail")
