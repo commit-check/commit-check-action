@@ -383,7 +383,7 @@ The action is a composite step and uses what the runner already has:
 - **`gh` CLI** — used to verify the build-provenance attestation of the
   `commit-check` wheel before installing it. Present on GitHub-hosted images;
   install it on self-hosted runners or the attestation step fails.
-  Only the `commit-check` wheel is attested. `requirements.txt` pins
+  Only the `commit-check` wheel is verified. `requirements.txt` pins
   `commit-check` and PyGithub; pip picks the versions of PyGithub's own
   dependencies at run time.
 - **Network access to PyPI and `api.github.com`** — the wheels are
