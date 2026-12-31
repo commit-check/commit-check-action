@@ -27,6 +27,10 @@ AI_RULE_IDS = frozenset({"CC013", "CC014", "CC015", "CC016", "CC017"})
 #: that do, as the CLI's ``--ai-attribution-only`` does.
 SESSION_LINK_RULE_IDS = frozenset({"CC019"})
 
+#: Both together. Each reports the tool or the author it found as its value,
+#: never the text it checked.
+AI_MESSAGE_RULE_IDS = AI_RULE_IDS | SESSION_LINK_RULE_IDS
+
 #: The checks whose subject is a commit's recorded author.
 AUTHOR_FLAGS = ("--author-name", "--author-email")
 
@@ -126,7 +130,7 @@ def skip_when_no_ai_rule_ran(scope: model.ScopeResult) -> model.ScopeResult:
     forgot the policy. A description checked for an issue or a length too
     keeps those verdicts, and gains the skip beside them.
     """
-    ai_rules = AI_RULE_IDS | DECLARATION_RULE_IDS | SESSION_LINK_RULE_IDS
+    ai_rules = AI_MESSAGE_RULE_IDS | DECLARATION_RULE_IDS
     if scope.raw_text or any(c.get("rule_id") in ai_rules for c in scope.checks):
         return scope
     scope.checks = [
@@ -172,8 +176,7 @@ def keep_ai_rules(scope: model.ScopeResult) -> model.ScopeResult:
     # The message rule's value is the whole message: keep it for the report
     # before the rule itself is dropped (outside a PR nothing was piped in).
     scope.text = scope.text or _message_value(scope)
-    kept = AI_RULE_IDS | SESSION_LINK_RULE_IDS
-    scope.checks = [c for c in scope.checks if c.get("rule_id") in kept]
+    scope.checks = [c for c in scope.checks if c.get("rule_id") in AI_MESSAGE_RULE_IDS]
     return skip_when_no_ai_rule_ran(scope)
 
 

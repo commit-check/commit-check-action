@@ -309,7 +309,7 @@ def _first_value(scope: model.ScopeResult) -> str:
     values.extend(
         str(check.get("value") or "")
         for check in scope.checks
-        if check.get("rule_id") not in cli.AI_RULE_IDS
+        if check.get("rule_id") not in cli.AI_MESSAGE_RULE_IDS
     )
     values.append(scope.subject)
     for value in values:
@@ -326,7 +326,7 @@ def _description_findings(scope: model.ScopeResult) -> str:
     """
     ran = {str(check.get("rule_id") or "") for check in scope.checks}
     parts = []
-    if ran & (cli.AI_RULE_IDS | cli.DECLARATION_RULE_IDS) or not (
+    if ran & (cli.AI_MESSAGE_RULE_IDS | cli.DECLARATION_RULE_IDS) or not (
         ran & cli.DESCRIPTION_RULE_IDS
     ):
         tools = ", ".join(scope.ai_tools)
@@ -384,7 +384,7 @@ def _line_edits(
     value = str(check.get("value") or "").strip()
     text = (scope.text or cli._message_value(scope)).strip()
     one_line = "\n" not in value and "\n" not in fix
-    if check.get("rule_id") in cli.AI_RULE_IDS:
+    if check.get("rule_id") in cli.AI_MESSAGE_RULE_IDS:
         original = text
     elif one_line and value in text.splitlines():
         original = value

@@ -546,6 +546,30 @@ class TestLineEdits(unittest.TestCase):
         )
         self.assertEqual(render._first_value(scope), "feat: add OAuth providers")
 
+    def test_the_session_link_rule_is_compared_like_an_ai_rule(self):
+        """CC019's value is the tool as well. Outside a pull request, with
+        the message rule off, there is no message to compare its fix with."""
+        scope = model.ScopeResult(
+            label="Commit message",
+            checks=[
+                make_check("subject_max_length", rule_id="CC004", value="fix: thing"),
+                make_check(
+                    "allow_ai_session_links",
+                    status="fail",
+                    rule_id="CC019",
+                    value="Claude Code",
+                    suggest="Remove the AI session link and re-commit",
+                    fix="fix: thing\n\nBody text.",
+                ),
+            ],
+        )
+        self.assertEqual(render._line_edits(scope, scope.checks[1]), ([], []))
+        self.assertEqual(
+            render._instruction(scope, scope.checks[1]),
+            "Remove the AI session link and re-commit",
+        )
+        self.assertEqual(render._first_value(scope), "fix: thing")
+
     def test_a_rule_without_a_fix_has_no_edits(self):
         scope = fail_scope()
         self.assertEqual(render._line_edits(scope, scope.checks[0]), ([], []))
@@ -680,6 +704,19 @@ class TestDiffBlock(unittest.TestCase):
         )
         self.assertEqual(render._first_value(scope), "")
         self.assertEqual(render._render_scopes([scope], False), ["  ✔ d87faca"])
+
+    def test_the_session_link_rules_value_never_stands_in_for_the_subject(self):
+        # Kept alone by message-ai-attribution: the tool CC019 names is no subject.
+        scope = model.ScopeResult(
+            label="Commit message",
+            sha=SHA_A,
+            checks=[
+                make_check(
+                    "allow_ai_session_links", "fail", "CC019", value="Claude Code"
+                )
+            ],
+        )
+        self.assertEqual(render._first_value(scope), "")
 
     def test_two_rules_that_ask_for_the_same_line_show_it_once(self):
         scope = ai_scope()
@@ -1736,10 +1773,12 @@ class TestListingRows(unittest.TestCase):
         issue = make_check("issue_reference", rule_id="CC502", value="#412")
         length = make_check("description_min_length", rule_id="CC503", value="Drop it")
         ai = make_check("ai_attribution", rule_id="CC013")
+        link = make_check("allow_ai_session_links", rule_id="CC019")
         cases = [
             ([issue, length], "references #412, filled in"),
             ([length], "filled in"),
             ([ai, issue], "no AI attribution, references #412"),
+            ([link, issue], "no AI attribution, references #412"),
         ]
         for checks, expected in cases:
             with self.subTest(expected=expected):
