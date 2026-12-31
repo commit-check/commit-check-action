@@ -179,6 +179,43 @@ class TestRunPrMessageChecks(unittest.TestCase):
         self.assertEqual(scope.status, "pass")
         self.assertEqual(scope.text, "WIP")
 
+    def test_message_ai_attribution_keeps_the_session_link_rule(self):
+        """CC019 is an AI rule too: ``allow_ai_session_links = false`` holds."""
+        mock_result = MagicMock(
+            returncode=1,
+            stdout=json_output(
+                make_check("message", status="fail"),
+                make_check("ai_attribution", rule_id="CC013"),
+                make_check(
+                    "allow_ai_session_links",
+                    status="fail",
+                    rule_id="CC019",
+                    value="Claude Code",
+                ),
+            ),
+        )
+        with (
+            patch("action.inputs.MESSAGE_AI_ATTRIBUTION_ENABLED", True),
+            patch("subprocess.run", return_value=mock_result),
+        ):
+            [scope] = cli.run_pr_message_checks([(SHA_A, "WIP")])
+        self.assertEqual([c["rule_id"] for c in scope.checks], ["CC013", "CC019"])
+        self.assertEqual(scope.status, "fail")
+
+    def test_the_session_link_rule_alone_is_not_a_skipped_scope(self):
+        """Under ``ai_attribution = "ignore"`` CC019 is still a rule that ran."""
+        scope = model.ScopeResult(
+            label="Commit message",
+            checks=[
+                make_check("message", value="feat: x"),
+                make_check("allow_ai_session_links", rule_id="CC019"),
+            ],
+        )
+        with patch("action.inputs.MESSAGE_AI_ATTRIBUTION_ENABLED", True):
+            cli.keep_ai_rules(scope)
+        self.assertEqual([c["rule_id"] for c in scope.checks], ["CC019"])
+        self.assertEqual(scope.status, "pass")
+
     def test_message_ai_attribution_keeps_the_head_message_for_the_report(self):
         """Outside a PR nothing is piped in, and the message rule, whose
         value is the whole message, is one of the rules dropped."""
