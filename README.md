@@ -383,9 +383,10 @@ The action is a composite step and uses what the runner already has:
 - **`gh` CLI** — used to verify the build-provenance attestation of the
   `commit-check` wheel before installing it. Present on GitHub-hosted images;
   install it on self-hosted runners or the attestation step fails.
-  Only the `commit-check` wheel is attested; PyGithub and the transitive
-  dependencies are pinned by `requirements.txt` but not verified.
-- **Network access to PyPI and `api.github.com`** — the pinned wheels are
+  Only the `commit-check` wheel is verified. `requirements.txt` pins
+  `commit-check` and PyGithub; pip picks the versions of PyGithub's own
+  dependencies at run time.
+- **Network access to PyPI and `api.github.com`** — the wheels are
   downloaded once per run and the attestation is fetched from GitHub.
 - **`git`** on `PATH`.
 
@@ -449,8 +450,10 @@ change in the pull request already applies there.
 
 ## Versioning and feedback
 
-`@v2` follows the latest v2 release; pin a full version or a commit SHA if you
-prefer. Releases follow [Semantic Versioning](https://semver.org/). Upgrading
+`@v2` follows the latest v2 release. To stay on one release, pin a full version
+or a commit SHA, or record the commit in a
+[workflow lockfile](https://docs.github.com/actions/concepts/security/workflow-dependency-lockfiles).
+Releases follow [Semantic Versioning](https://semver.org/). Upgrading
 from v1? See the [v2.0.0 release notes](https://github.com/commit-check/commit-check-action/releases/tag/v2.0.0).
 
 Questions and ideas go to [Discussions](https://github.com/commit-check/commit-check/discussions),

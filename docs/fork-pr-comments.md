@@ -62,7 +62,7 @@ on fork pull requests.
 
 > [!IMPORTANT]
 > From December 2, 2026, GitHub blocks `pull_request_target` by default in public
-> repositories on github.com that have no Actions event policy of their own
+> repositories on github.com with no applicable Actions event policy
 > ([changelog](https://github.blog/changelog/2026-09-17-workflow-execution-protections-in-github-actions-generally-available)).
 > After that date the workflow below stops running unless a policy allows the event. To
 > keep it, add one under **Settings → Actions → Policies** that permits
