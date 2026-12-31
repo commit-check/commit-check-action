@@ -22,6 +22,11 @@ FILES_LABEL = "Files"
 #: The AI attribution rules: what ``message-ai-attribution: true`` keeps.
 AI_RULE_IDS = frozenset({"CC013", "CC014", "CC015", "CC016", "CC017"})
 
+#: The AI session link rule (``allow_ai_session_links = false``). It reads no
+#: attribution, and ``message-ai-attribution: true`` keeps it with the rules
+#: that do, as the CLI's ``--ai-attribution-only`` does.
+SESSION_LINK_RULE_IDS = frozenset({"CC019"})
+
 #: The checks whose subject is a commit's recorded author.
 AUTHOR_FLAGS = ("--author-name", "--author-email")
 
@@ -121,7 +126,7 @@ def skip_when_no_ai_rule_ran(scope: model.ScopeResult) -> model.ScopeResult:
     forgot the policy. A description checked for an issue or a length too
     keeps those verdicts, and gains the skip beside them.
     """
-    ai_rules = AI_RULE_IDS | DECLARATION_RULE_IDS
+    ai_rules = AI_RULE_IDS | DECLARATION_RULE_IDS | SESSION_LINK_RULE_IDS
     if scope.raw_text or any(c.get("rule_id") in ai_rules for c in scope.checks):
         return scope
     scope.checks = [
@@ -153,7 +158,7 @@ def _message_value(scope: model.ScopeResult) -> str:
 
 
 def keep_ai_rules(scope: model.ScopeResult) -> model.ScopeResult:
-    """Narrow a commit message scope to the AI rules (CC013 to CC017).
+    """Narrow a commit message scope to the AI rules (CC013 to CC017, CC019).
 
     ``message-ai-attribution: true`` does this whatever ``message`` says:
     ``message`` defaults to true, so asking for the AI rules alone must not
@@ -167,7 +172,8 @@ def keep_ai_rules(scope: model.ScopeResult) -> model.ScopeResult:
     # The message rule's value is the whole message: keep it for the report
     # before the rule itself is dropped (outside a PR nothing was piped in).
     scope.text = scope.text or _message_value(scope)
-    scope.checks = [c for c in scope.checks if c.get("rule_id") in AI_RULE_IDS]
+    kept = AI_RULE_IDS | SESSION_LINK_RULE_IDS
+    scope.checks = [c for c in scope.checks if c.get("rule_id") in kept]
     return skip_when_no_ai_rule_ran(scope)
 
 
