@@ -287,6 +287,13 @@ def run_check_json(
     try:
         data = json.loads(out)
     except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict) and data.get("status") == "error":
+        # A CLI that puts its "Error: ..." line in the JSON as well checked
+        # nothing either; report it as the one that leaves stdout empty.
+        out = "" if err.strip() else f"Error: {data.get('error')}"
+        data = None
+    if data is None:
         _relay_cli_notices(err)
         # Whatever went wrong, the operator needs everything the CLI said,
         # so stderr joins stdout here -- and only here, where there is no
