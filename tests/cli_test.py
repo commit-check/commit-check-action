@@ -872,6 +872,19 @@ class TestStderrIsNotPartOfTheJson(unittest.TestCase):
         self.assertEqual(scope.status, "fail")
         self.assertIn("Expected ']'", scope.raw_text)
 
+    def test_an_error_in_the_json_is_reported_like_an_empty_stdout(self):
+        said = "cchk.toml: Expected ']'"
+        stdout = json.dumps({"status": "error", "error": said})
+        for stderr in (f"Error: {said}\n", ""):
+            mock_result = MagicMock(returncode=2, stdout=stdout, stderr=stderr)
+            with (
+                patch("subprocess.run", return_value=mock_result),
+                patch.object(sys, "stderr", io.StringIO()),
+            ):
+                scope = cli.check_scope("Branch", ["--branch"])
+            self.assertEqual(scope.status, "fail")
+            self.assertEqual(scope.raw_text, f"Error: {said}")
+
 
 class TestCheckScopeAiTools(unittest.TestCase):
     def _scope(self, payload):
